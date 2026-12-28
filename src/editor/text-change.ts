@@ -23,9 +23,18 @@ export function minimalChange(before: string, after: string): TextChange | null 
   return { from: start, to: before.length - end, insert: after.slice(start, after.length - end) };
 }
 
+/** Lines from `startA` to `endA` that become the lines from `startB` to `endB`. */
+interface Block {
+  startA: number;
+  endA: number;
+  startB: number;
+  endB: number;
+}
+
 /**
- * The changes that turn `before` into `after`, one for each block of changed lines. Unchanged lines
- * in between stay untouched, so positions in them remain valid. Returns null if the texts differ too much.
+ * The changes that turn `before` into `after`, one for each block of changed lines, so that positions
+ * between them stay valid. BibTeX repeats many lines, so this is a good guess about where something was
+ * added or removed, and not a certainty. Returns null if the texts differ too much.
  */
 export function lineChanges(before: string, after: string): TextChange[] | null {
   const a = splitLines(before);
@@ -33,16 +42,51 @@ export function lineChanges(before: string, after: string): TextChange[] | null 
   const kept = commonLines(a, b);
   if (!kept) return null;
 
+  const blocks: Block[] = [];
+  let [startA, startB] = [0, 0];
+  for (const [endA, endB] of [...kept, [a.length, b.length] as const]) {
+    if (endA > startA || endB > startB) blocks.push({ startA, endA, startB, endB });
+    [startA, startB] = [endA + 1, endB + 1];
+  }
+  blocks.forEach((block, i) => alignToEntry(a, b, block, blocks[i - 1], blocks[i + 1]));
+
   const changes: TextChange[] = [];
-  let [lineA, lineB, offset] = [0, 0, 0];
-  for (const [nextA, nextB] of [...kept, [a.length, b.length] as const]) {
-    const removed = a.slice(lineA, nextA).join("");
-    const change = minimalChange(removed, b.slice(lineB, nextB).join(""));
+  let line = 0;
+  let offset = 0;
+  for (const block of blocks) {
+    while (line < block.startA) offset += a[line++]?.length ?? 0;
+    const removed = a.slice(block.startA, block.endA).join("");
+    const change = minimalChange(removed, b.slice(block.startB, block.endB).join(""));
     if (change) changes.push({ from: offset + change.from, to: offset + change.to, insert: change.insert });
-    offset += removed.length + (a[nextA]?.length ?? 0);
-    [lineA, lineB] = [nextA + 1, nextB + 1];
   }
   return changes;
+}
+
+/**
+ * An added or removed block can often sit at several places, because entries end with the same lines.
+ * Moves it to the place where it starts with an entry, if there is one.
+ */
+function alignToEntry(a: string[], b: string[], block: Block, previous?: Block, next?: Block): void {
+  const added = block.startA === block.endA;
+  if (!added && block.startB !== block.endB) return;
+  const lines = added ? b : a;
+  const start = added ? block.startB : block.startA;
+  const end = added ? block.endB : block.endA;
+  const first = (added ? previous?.endB : previous?.endA) ?? 0;
+  const last = (added ? next?.startB : next?.startA) ?? lines.length;
+
+  const startsEntry = (shift: number) => lines[start + shift]?.startsWith("@") === true;
+  let shift = 0;
+  while (!startsEntry(shift) && end + shift < last && lines[start + shift] === lines[end + shift]) shift++;
+  if (!startsEntry(shift)) {
+    shift = 0;
+    while (!startsEntry(shift) && start + shift > first && lines[start + shift - 1] === lines[end + shift - 1]) shift--;
+  }
+  if (!startsEntry(shift)) return;
+  block.startA += shift;
+  block.endA += shift;
+  block.startB += shift;
+  block.endB += shift;
 }
 
 /** Lines with their line break, so that joining them gives the text again. */

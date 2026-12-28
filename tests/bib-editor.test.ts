@@ -89,14 +89,6 @@ describe("update", () => {
     expect(editor.view.state.selection.main.head).toBe(10);
   });
 
-  it("keeps the user's undo steps and does not undo the external change", () => {
-    editor.load("one\ntwo\n");
-    type(0, "X");
-    editor.update("Xone\ntwo\nthree\n");
-    undo(editor.view);
-    expect(editor.getText()).toBe("one\ntwo\nthree\n");
-  });
-
   it.each([
     ["lf to crlf", "a\nb\n", "a\r\nb\r\n"],
     ["crlf to lf", "a\r\nb\r\n", "a\nb\n"],
@@ -149,36 +141,66 @@ describe("brackets and folding", () => {
   });
 });
 
-describe("undo after an external change", () => {
-  it("puts deleted text back into its own line", () => {
-    editor.load("one\ntwo\nthree\n");
-    type(5, "", 6);
-    editor.update("ONE\nto\nTHREE\n");
-    undo(editor.view);
-    expect(editor.getText()).toBe("ONE\ntwo\nTHREE\n");
+describe("external changes", () => {
+  const entry = (key: string, year: number) => `@book{${key},\n title={T},\n year={${year}}\n}\n`;
+  const lineAtCursor = () => {
+    const { doc, selection } = editor.view.state;
+    return doc.lineAt(selection.main.head).number;
+  };
+
+  it("end the undo history, so that undo cannot change another entry", () => {
+    editor.load(entry("a", 2023));
+    const three = editor.getText().indexOf("3}");
+    type(three, "4", three + 1);
+    const synced = `% sync\n${entry("a", 2024)}${entry("b", 2024)}`;
+    editor.update(synced);
+    expect(undo(editor.view)).toBe(false);
+    expect(editor.getText()).toBe(synced);
   });
 
-  it("is not possible when the texts are too different to follow", () => {
-    const lines = (word: string) => Array.from({ length: 1500 }, (_, i) => `${word}${i}\n`).join("");
-    editor.load(lines("a"));
+  it("leave later edits undoable", () => {
+    editor.load("a\n");
+    editor.update("b\n");
     type(0, "x");
-    editor.view.dispatch({ selection: { anchor: 5000 } });
-    editor.update("short\n");
     undo(editor.view);
-    expect(editor.getText()).toBe("short\n");
-    type(0, "y");
-    undo(editor.view);
-    expect(editor.getText()).toBe("short\n");
+    expect(editor.getText()).toBe("b\n");
   });
 
-  it("keeps cursor and undo when the kind of line ending changes", () => {
-    editor.load("a\nb\n");
-    type(2, "X");
+  it("keep the undo history if the content is the same", () => {
+    editor.load("a\r\nb\n");
+    type(0, "x");
+    editor.update("xa\r\nb\n");
+    undo(editor.view);
+    expect(editor.getText()).toBe("a\r\nb\n");
+  });
+
+  it("can follow the removal of a tail with other line breaks", () => {
+    editor.load("a\nb\nlast\r\n");
+    type(4, "", 9);
+    editor.update("A\nb\n");
+    undo(editor.view);
+    expect(editor.getText()).toBe("A\nb\n");
+  });
+
+  it("keep the cursor in place when the kind of line ending changes", () => {
+    editor.load("a\nXb\n");
     editor.view.dispatch({ selection: { anchor: 3 } });
     editor.update("a\nXb\nc\r\n");
     expect(editor.view.state.selection.main.head).toBe(3);
-    undo(editor.view);
-    expect(editor.getText()).toBe("a\nb\nc\r\n");
+  });
+
+  it.each([
+    ["added after", entry("a", 1), entry("a", 1) + entry("b", 1), 3, 3],
+    ["added before", entry("a", 1), entry("b", 1) + entry("a", 1), 3, 7],
+    ["added before and after", entry("a", 1), `% x\n${entry("a", 1)}${entry("b", 1)}`, 3, 4],
+    ["added between", entry("a", 1) + entry("c", 1), entry("a", 1) + entry("b", 1) + entry("c", 1), 7, 11],
+    ["removed before", entry("a", 1) + entry("b", 1), entry("b", 1), 7, 3],
+    ["removed after", entry("a", 1) + entry("b", 1), entry("a", 1), 3, 3],
+  ])("keep the cursor in its entry when a similar one is %s", (_name, before, after, line, expected) => {
+    editor.load(before);
+    editor.view.dispatch({ selection: { anchor: editor.view.state.doc.line(line).to - 1 } });
+    editor.update(after);
+    expect(lineAtCursor()).toBe(expected);
   });
 });
 
@@ -207,7 +229,7 @@ describe("mixed line endings", () => {
     expect(editor.getText()).toBe("a\r\nx\r\nb\nc\r\n");
   });
 
-  it("returns to the original after undoing any edits", () => {
+  it("returns to the original after undoing any edits, and to the result after redoing them", () => {
     let seed = 7;
     const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
     const parts = ["a", "bc", "\n", "\r\n", "\r", "\n\n"];
@@ -219,10 +241,15 @@ describe("mixed line endings", () => {
         const from = random(editor.view.state.doc.length + 1);
         type(from, text(random(3)), Math.min(from + random(4), editor.view.state.doc.length));
       }
+      const result = editor.getText();
       while (undo(editor.view)) {
         // Undo everything.
       }
       expect(editor.getText()).toBe(original);
+      while (redo(editor.view)) {
+        // Redo everything.
+      }
+      expect(editor.getText()).toBe(result);
     }
   });
 });

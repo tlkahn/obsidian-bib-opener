@@ -1,6 +1,7 @@
 // Starts the installed Obsidian with its own profile and a temporary vault, and runs code in it.
 // It never touches a real vault or an Obsidian that is already running.
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -35,14 +36,17 @@ export async function startObsidian({ files, extraPlugins = {} }) {
   const child = spawn(APP, [`--user-data-dir=${profile}`, "--remote-debugging-port=0"], { stdio: "ignore" });
   const exited = new Promise((resolve) => child.once("exit", resolve));
   const stop = async () => {
-    child.kill();
-    await Promise.race([exited, sleep(5000)]);
-    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-    await sleep(300);
+    if (child.pid) {
+      child.kill();
+      await Promise.race([exited, sleep(5000)]);
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      await sleep(300);
+    }
     await rm(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   };
 
   try {
+    await once(child, "spawn"); // Rejects if Obsidian is not there.
     const socket = await connect(profile, child);
     let id = 0;
     const waiting = new Map();
