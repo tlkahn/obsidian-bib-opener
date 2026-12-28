@@ -6,6 +6,8 @@ import { BIB_VIEW_TYPE, BibView } from "./view";
 
 export default class BibOpenerPlugin extends Plugin {
   private settings: BibSettings = { ...DEFAULT_SETTINGS };
+  /** Grows with every change, so that a slow reload can tell that it was overtaken. */
+  private revision = 0;
 
   async onload(): Promise<void> {
     this.registerView(BIB_VIEW_TYPE, (leaf) => new BibView(leaf, this.settings));
@@ -14,10 +16,7 @@ export default class BibOpenerPlugin extends Plugin {
         this.app,
         this,
         () => this.settings,
-        async (settings) => {
-          this.applySettings(settings);
-          await this.saveData(settings);
-        },
+        (settings) => this.changeSettings(settings),
       ),
     );
     this.addBibCommand("go-to-entry", "Go to entry", (view) => {
@@ -46,11 +45,24 @@ export default class BibOpenerPlugin extends Plugin {
   }
 
   private async loadSettings(): Promise<void> {
+    const revision = ++this.revision;
     try {
-      this.applySettings(readSettings(await this.loadData()));
+      const settings = readSettings(await this.loadData());
+      if (revision === this.revision) this.applySettings(settings);
     } catch (error) {
       // Files have to open even if the settings are damaged.
       console.error(error);
+    }
+  }
+
+  private async changeSettings(settings: BibSettings): Promise<void> {
+    this.revision++;
+    this.applySettings(settings);
+    try {
+      await this.saveData(settings);
+    } catch (error) {
+      console.error(error);
+      new Notice("Could not save the settings. The change lasts until Obsidian restarts.");
     }
   }
 

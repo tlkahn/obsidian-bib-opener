@@ -26,6 +26,7 @@ async function mainCases() {
     "other.bib": "@misc{other,\n}\n",
     "note.md": "[[refs.bib]]\n",
     "entries.bib": "@misc{a,\n}\n\n@book{knuth:84,\n  title = {{TeX}book},\n  author = {Knuth, Donald},\n  year = 1984\n}\n",
+    "long.bib": `@misc{k,\n  title = {${"word ".repeat(200)}}\n}\n`,
     "link.md": "[[entries.bib#knuth:84]]\n",
   };
   const o = await startObsidian({ files });
@@ -299,6 +300,41 @@ async function mainCases() {
       const on = { numbers: true, wrapping: true };
       const off = { numbers: false, wrapping: false };
       assert.deepEqual(seen, { count: 2, before: on, after: off, reloaded: off, restored: on });
+    });
+
+    await check("line numbers stay readable when long lines scroll sideways", async () => {
+      await open("refs.bib", { focus: true });
+      const [actual, expected] = await o.run(() => {
+        const probe = document.body.createDiv();
+        probe.style.color = "var(--background-primary)";
+        const colours = [getComputedStyle(cm().dom.querySelector(".cm-gutters")).backgroundColor, getComputedStyle(probe).color];
+        probe.remove();
+        return colours;
+      });
+      assert.equal(actual, expected);
+    });
+
+    await check("turning off line wrapping keeps the cursor in view", async () => {
+      await open("long.bib", { focus: true });
+      const seen = await o.run(async () => {
+        const view = cm();
+        view.dispatch({ selection: { anchor: 900 }, scrollIntoView: true });
+        await sleep(300); // Until the scrolling is done
+        const wrap = async (lineWrapping) => {
+          await app.plugins.plugins["bib-opener"].changeSettings({ lineWrapping, lineNumbers: true });
+          await sleep(300);
+        };
+        view.contentDOM.blur(); // As in the settings window. With focus, the browser scrolls by itself.
+        await wrap(false);
+        view.focus();
+        await sleep(200);
+        const caret = view.coordsAtPos(900);
+        const box = view.scrollDOM.getBoundingClientRect();
+        const wide = view.scrollDOM.scrollWidth > view.scrollDOM.clientWidth;
+        await wrap(true);
+        return { wide, inside: !!caret && caret.left >= box.left && caret.left <= box.right };
+      });
+      assert.deepEqual(seen, { wide: true, inside: true });
     });
 
     await check("the commands are not offered in a note", async () => {

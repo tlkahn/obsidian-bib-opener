@@ -47,7 +47,14 @@ export class BibEditor {
   /** Applies to the open file and to all files that are loaded later. */
   configure(options: EditorOptions): void {
     this.options = options;
-    this.view.dispatch({ effects: this.optionSlot.reconfigure(optionExtensions(options)) });
+    const { state, scrollDOM } = this.view;
+    const line = this.view.lineBlockAt(state.selection.main.head);
+    const isVisible = line.bottom > scrollDOM.scrollTop && line.top < scrollDOM.scrollTop + scrollDOM.clientHeight;
+    this.view.dispatch({
+      effects: this.optionSlot.reconfigure(optionExtensions(options)),
+      // Without wrapping, the cursor can be far to the right.
+      scrollIntoView: isVisible,
+    });
   }
 
   /** Show another file. Cursor and undo history start fresh. */

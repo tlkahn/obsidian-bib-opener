@@ -17,7 +17,9 @@ import { pathToFileURL } from "node:url";
 export function releaseProblems({ manifest, pkg, lock, versions }, tag) {
   const { version, minAppVersion } = manifest;
   const problems = [];
-  if (!/^(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}$/.test(version)) problems.push(`manifest.json: version "${version}" is not x.y.z`);
+  for (const [name, value] of Object.entries({ version, minAppVersion })) {
+    if (!/^(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}$/.test(value)) problems.push(`manifest.json: ${name} "${value}" is not x.y.z`);
+  }
   if (pkg.version !== version) problems.push(`package.json: version is ${pkg.version}, expected ${version}`);
   if (lock.version !== version || lock.packages[""]?.version !== version) {
     problems.push(`package-lock.json: version is not ${version}. Run npm install`);

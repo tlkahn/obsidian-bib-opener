@@ -16,7 +16,8 @@ export const obsidianTheme = EditorView.theme({
     backgroundColor: "var(--text-selection)",
   },
   ".cm-activeLine": { backgroundColor: "var(--background-modifier-hover)" },
-  ".cm-gutters": { backgroundColor: "transparent", border: "none", color: "var(--text-faint)" },
+  // Without line wrapping, long lines scroll under the gutter.
+  ".cm-gutters": { backgroundColor: "var(--background-primary)", border: "none", color: "var(--text-faint)" },
   "&.cm-focused .cm-matchingBracket": { backgroundColor: "var(--background-modifier-active-hover)" },
   "&.cm-focused .cm-nonmatchingBracket": { color: "var(--text-error)", backgroundColor: "transparent" },
   ".cm-foldPlaceholder": { color: "var(--text-faint)", backgroundColor: "transparent", border: "none" },

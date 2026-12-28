@@ -39,4 +39,9 @@ describe("releaseProblems", () => {
     };
     expect(releaseProblems(same)).toHaveLength(1);
   });
+
+  it.each(["", "1.12"])("rejects %j as the oldest Obsidian version", (minAppVersion) => {
+    const change = { manifest: { version: "1.2.0", minAppVersion }, versions: { "1.2.0": minAppVersion } };
+    expect(releaseProblems({ ...files, ...change })).toHaveLength(1);
+  });
 });

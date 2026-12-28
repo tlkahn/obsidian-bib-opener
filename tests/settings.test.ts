@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import BibOpenerPlugin from "../src/main";
 import { readSettings } from "../src/settings";
 import { BibView } from "../src/view";
-import { Setting, type Plugin } from "./obsidian-mock";
+import { notices, Setting, type Plugin } from "./obsidian-mock";
 
 describe("readSettings", () => {
   it("uses the defaults for a new installation", () => {
@@ -28,6 +28,7 @@ describe("plugin settings", () => {
 
   beforeEach(() => {
     Setting.toggles.clear();
+    notices.length = 0;
     const app = { workspace: { getActiveViewOfType: () => null, getLeavesOfType: () => leaves } };
     plugin = new BibOpenerPlugin(app as unknown as App, { name: "Bib Opener" } as PluginManifest);
     mock = plugin as unknown as Plugin;
@@ -67,6 +68,31 @@ describe("plugin settings", () => {
     mock.data = { lineWrapping: true, lineNumbers: false };
     await plugin.onExternalSettingsChange();
     expect(hasNumbers(view)).toBe(false);
+  });
+
+  it("say so if they cannot be saved", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    await plugin.onload();
+    vi.spyOn(plugin, "saveData").mockRejectedValue(new Error("ENOSPC"));
+    mock.settingTabs[0]!.display();
+    await Setting.toggles.get("Line numbers")!.change(false);
+    expect(hasNumbers(create())).toBe(false);
+    expect(notices).toEqual(["Could not save the settings. The change lasts until Obsidian restarts."]);
+    expect(log).toHaveBeenCalled();
+    log.mockRestore();
+  });
+
+  it("are not undone by a reload that started earlier", async () => {
+    await plugin.onload();
+    let finish = (_data: unknown) => {};
+    vi.spyOn(plugin, "loadData").mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    const reload = plugin.onExternalSettingsChange();
+    mock.settingTabs[0]!.display();
+    await Setting.toggles.get("Line numbers")!.change(false);
+    finish({ lineWrapping: false, lineNumbers: true });
+    await reload;
+    expect(hasNumbers(create())).toBe(false);
+    expect(mock.data).toEqual({ lineWrapping: true, lineNumbers: false });
   });
 
   it("do not stop the plugin if they cannot be read", async () => {
