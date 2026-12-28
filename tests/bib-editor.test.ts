@@ -206,6 +206,32 @@ describe("selection", () => {
     expect(editor.getText()).toBe("X a\nbar c\n");
   });
 
+  it("does not grow over an entry that an external change adds", () => {
+    editor.load("@book{a,title={A}}\n");
+    editor.view.dispatch({ selection: { anchor: 15, head: 16 } });
+    const synced = "@book{a,title={Z}}\n@book{b,title={B}}\n";
+    editor.update(synced);
+    expect(editor.view.state.selection.main.empty).toBe(true);
+    editor.view.dispatch(editor.view.state.replaceSelection("X"));
+    expect(editor.getText()).toHaveLength(synced.length + 1);
+  });
+
+  it("stays in its field when other parts of the line change", () => {
+    editor.load("@book{a,title={ABC},year={2020}}");
+    editor.view.dispatch({ selection: { anchor: 16 } });
+    editor.update("@book{b,title={ABC},year={2021}}");
+    editor.view.dispatch(editor.view.state.replaceSelection("X"));
+    expect(editor.getText()).toBe("@book{b,title={AXBC},year={2021}}");
+  });
+
+  it("cannot be put inside a character by any command", () => {
+    editor.load("title={\u{20000}abc}");
+    editor.view.dispatch({ selection: { anchor: 8 } });
+    expect(editor.view.state.selection.main.head).toBe(9);
+    editor.view.dispatch({ selection: { anchor: 0, head: 8 } });
+    expect(editor.view.state.selection.main.to).toBe(9);
+  });
+
   it("never sits inside a character after an external change", () => {
     editor.load("title={\u{20000}abc}");
     editor.view.dispatch({ selection: { anchor: 10 } });
@@ -233,6 +259,43 @@ describe("selection", () => {
     editor.update("zero\none\ntwo\n");
     const { anchor, head } = editor.view.state.selection.main;
     expect([anchor, head]).toEqual([12, 9]);
+  });
+});
+
+describe("drag and drop", () => {
+  function fire(type: string, data: { text?: string; files?: File[] }) {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true });
+    const dataTransfer = { files: data.files ?? [], getData: () => data.text ?? "", setData: () => {}, clearData: () => {} };
+    Object.defineProperty(event, "dataTransfer", { value: dataTransfer });
+    editor.view.contentDOM.dispatchEvent(event);
+    return event;
+  }
+  beforeEach(() => {
+    editor.load("title={ABC}");
+    editor.view.dispatch({ selection: { anchor: 7, head: 10 } });
+    vi.spyOn(editor.view, "posAtCoords").mockReturnValue(0);
+  });
+
+  it("moves text", () => {
+    fire("dragstart", {});
+    fire("drop", { text: "ABC" });
+    expect(editor.getText()).toBe("ABCtitle={}");
+  });
+
+  it.each(["update", "load"] as const)("does nothing if the text was replaced by %s during the drag", (method) => {
+    fire("dragstart", {});
+    editor[method]("title={XYZ}");
+    expect(fire("drop", { text: "ABC" }).defaultPrevented).toBe(true);
+    expect(editor.getText()).toBe("title={XYZ}");
+    fire("dragend", {});
+    fire("drop", { text: "new " });
+    expect(editor.getText()).toBe("new title={XYZ}");
+  });
+
+  it("ignores files", async () => {
+    fire("drop", { files: [new File(["dropped"], "a.txt")] });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(editor.getText()).toBe("title={ABC}");
   });
 });
 

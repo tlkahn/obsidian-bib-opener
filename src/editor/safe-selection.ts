@@ -1,5 +1,5 @@
 import { moveLineDown, moveLineUp } from "@codemirror/commands";
-import { EditorSelection, EditorState, type ChangeSet, type Extension } from "@codemirror/state";
+import { EditorSelection, EditorState, type ChangeSet, type Extension, type Text } from "@codemirror/state";
 import { keymap, type Command } from "@codemirror/view";
 
 /**
@@ -17,6 +17,11 @@ export function mapSelection(selection: EditorSelection, changes: ChangeSet): Ed
   return EditorSelection.create(ranges, selection.mainIndex);
 }
 
+/** Moves a position out of the middle of a character that is two units long, such as 𠀀. */
+function outOfCharacter(doc: Text, position: number): number {
+  return /^[\uD800-\uDBFF][\uDC00-\uDFFF]$/.test(doc.sliceString(position - 1, position + 1)) ? position + 1 : position;
+}
+
 /** Moving lines throws if one of several ranges is already at the edge of the document. */
 function unlessAtEdge(command: Command, edge: (state: EditorState) => number): Command {
   return (view) => {
@@ -31,11 +36,17 @@ function unlessAtEdge(command: Command, edge: (state: EditorState) => number): C
 export const safeSelection: Extension = [
   EditorState.allowMultipleSelections.of(true),
   EditorState.transactionFilter.of((transaction) => {
-    if (!transaction.docChanged || transaction.selection) return transaction;
-    const { selection } = transaction.startState;
-    const inverted = selection.map(transaction.changes).ranges.some(({ from, to }) => from > to);
-    if (!inverted) return transaction;
-    return [transaction, { selection: mapSelection(selection, transaction.changes), sequential: true }];
+    if (!transaction.docChanged && !transaction.selection) return transaction;
+    const { changes, newDoc, startState } = transaction;
+    const planned = transaction.selection ?? startState.selection.map(changes);
+    const isSafe = (position: number) => outOfCharacter(newDoc, position) === position;
+    if (planned.ranges.every(({ from, to, anchor, head }) => from <= to && isSafe(anchor) && isSafe(head))) return transaction;
+
+    const mapped = transaction.selection ?? mapSelection(startState.selection, changes);
+    const ranges = mapped.ranges.map(({ anchor, head }) =>
+      EditorSelection.range(outOfCharacter(newDoc, anchor), outOfCharacter(newDoc, head)),
+    );
+    return [transaction, { selection: EditorSelection.create(ranges, mapped.mainIndex), sequential: true }];
   }),
   keymap.of([
     { key: "Alt-ArrowUp", run: unlessAtEdge(moveLineUp, () => 1) },
