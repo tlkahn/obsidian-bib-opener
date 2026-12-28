@@ -248,6 +248,19 @@ describe("fieldFinder", () => {
     expect(performance.now() - start).toBeLessThan(300);
   });
 
+  it("tells keys with equals signs apart", () => {
+    const [a, b] = ["@book{ref?id=1,year={20|24}}\n", "@book{ref?id=2,year={2024}}\n"];
+    expect(follow(a + b, b + a.replace("|", ""))).toBe(b + a);
+    expect(follow('@string{a="x|"}\n@string{b="x"}\n', '@string{b="x"}\n@string{a = "x"}\n')).toBe('@string{b="x"}\n@string{a = "x|"}\n');
+  });
+
+  it("knows all characters of field names", () => {
+    expect(follow("@book{a,author+an={1=|x},editor+an={1=x}}", "@book{a,editor+an={1=x},author+an={1=x}}")).toBe(
+      "@book{a,editor+an={1=x},author+an={1=|x}}",
+    );
+    expect(follow("@book{a,x.é:1=|5,y.é:1=5}", "@book{a,y.é:1=5,x.é:1=5}")).toBe("@book{a,y.é:1=5,x.é:1=|5}");
+  });
+
   it("stays in a comment between entries", () => {
     const [a, b, c] = ["@book{a,x={A}}\n", "@book{b,x={B}}\n", "@book{c,x={C}}\n"];
     expect(follow(`${a}% work| on b\n${b}`, `${a}${c}% work on b\n${b}`)).toBe(`${a}${c}% work| on b\n${b}`);

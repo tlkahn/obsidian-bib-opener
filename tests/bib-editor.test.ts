@@ -273,6 +273,15 @@ describe("selection", () => {
     expect(empty ? null : from).toBe(expected);
   });
 
+  it.each(["% note\n year={2025}\n}", "}\n% note\n"])("keeps a selected line above %j", (rest) => {
+    const start = "@book{a,\n title={A},\n";
+    editor.load(start + rest);
+    editor.view.dispatch({ selection: { anchor: 9, head: 21 } });
+    editor.update(`${start} author={B},\n${rest}`);
+    const { from, to } = editor.view.state.selection.main;
+    expect([from, to]).toEqual([9, 21]);
+  });
+
   it("stays below the last entry when the entry gets a field", () => {
     editor.load("@book{a,title={Old}}\n");
     editor.view.dispatch({ selection: { anchor: 21 } });

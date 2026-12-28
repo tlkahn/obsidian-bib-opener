@@ -108,7 +108,7 @@ interface Entry extends Part {
  * and before the key too.
  */
 const TOKEN =
-  /(@([\p{L}\p{M}\p{N}_-]+)(?:\s|%[^\n]*\n)*)([{(])(?:\s|%[^\n]*\n)*((?!["%])[^\s,{}=]*)|([\p{L}\p{M}\p{N}_-]+)|[{}()"#%]/gu;
+  /(@([\p{L}\p{M}\p{N}_-]+)(?:\s|%[^\n]*\n)*)([{(])(?:\s|%[^\n]*\n)*((?!["%])[^\s,{}]*)|([^\s"#%'(),={}@]+)|[{}()"#%]/gu;
 
 const EQUALS = /(?:\s|%[^\n]*\n)*=/y;
 
@@ -145,7 +145,9 @@ function readEntries(text: string): Entry[] {
       const lineStart = startOfLine(text, index);
       const closing = open === "{" ? "}" : ")";
       const isCommentBlock = type.toLowerCase() === "comment";
-      const key = isCommentBlock ? "" : (keyWord.split(closing)[0] ?? "");
+      // In @string{name = "..."}, the name takes the place of the key. Real keys can contain "=".
+      const [word = ""] = type.toLowerCase() === "string" ? keyWord.split("=") : [keyWord];
+      const key = isCommentBlock ? "" : (word.split(closing)[0] ?? "");
       const keyEnd = index + found.length - keyWord.length + key.length;
       // Entries without a closing bracket end where the next one starts. "@smith (2020)" is a part of a value.
       const endsLast = !isComment && lineStart !== null && key !== "" && /^\s*[,=]/.test(text.slice(keyEnd, keyEnd + 100));
@@ -195,7 +197,7 @@ function readEntries(text: string): Entry[] {
 function valueOf(text: string, { start, to, value, isJoined }: Field): Range | null {
   if (isJoined || start === undefined) return null;
   if (value) return value.to === undefined ? null : { from: value.from, to: value.to };
-  const bare = /^(\s*)([\p{L}\p{M}\p{N}_-]+)\s*(?:[,%]|$)/u.exec(text.slice(start, to));
+  const bare = /^(\s*)([^\s"#%'(),={}@]+)\s*(?:[,%]|$)/u.exec(text.slice(start, to));
   if (!bare) return null;
   const from = start + bare[1]!.length;
   return { from, to: from + bare[2]!.length };
@@ -266,7 +268,8 @@ function positionFinder(before: string, after: string) {
   const inSameText = (a: Part[], b: Part[], position: number, isEnd: boolean): Found | null => {
     const partA = partAt(a, position, isEnd);
     const partB = partA && samePart(a, b, partA);
-    if (!partB) return null;
+    // The end of a selection right in front of a comment belongs to the text above it.
+    if (!partB || (isEnd && position === partA.from)) return null;
     return { position: partB.from + position - partA.from, isSameField: true, texts: [partA.name, partB.name] };
   };
 
