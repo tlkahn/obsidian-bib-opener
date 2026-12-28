@@ -177,11 +177,49 @@ describe("fieldFinder", () => {
     expect([value, value + 1]).toContain(found?.position);
   });
 
+  it("tells keys with different case apart, but not types and field names", () => {
+    const [a, b] = ["@book{a,year=20|24}\n", "@book{A,year=2024}\n"];
+    expect(follow(a + b, b + a.replace("|", ""))).toBe(b + a);
+    expect(follow(a, "@Book{a,Year=2024}\n")).toBe("@Book{a,Year=20|24}\n");
+  });
+
+  it("finds an entry with a new type by its key", () => {
+    expect(follow("@misc{a,x=|1}\n@book{b,x=1}\n", "@book{b,x=1}\n@book{a,x=1}\n")).toBe("@book{b,x=1}\n@book{a,x=|1}\n");
+    expect(follow("@misc{a,x=1}\n@book{a,x=|1}\n", "@book{a,x=1}\n@misc{a,x=1}\n")).toBe("@book{a,x=|1}\n@misc{a,x=1}\n");
+    expect(follow("@string{a = {|1}}\n@book{a,x=1}\n", "@book{a,x=1}\n@string{a = {1}}\n")).toBe("@book{a,x=1}\n@string{a = {|1}}\n");
+  });
+
+  it.each([
+    ["a field", "@book{a,\n% year={2020},\n year={20|24}\n}"],
+    ["a bracket", "@book{a,\n% }\n year={20|24}\n}"],
+    ["a comment before the key", "@book{% @book{a, x\n a, year={20|24}\n}"],
+    ["an entry", "% @book{a,\n%  year={2024}\n% }\n@book{a,\n year={20|24}\n}"],
+    ["an entry in a comment block", "@comment{\n@book{a,\n year={2024}\n}\n}\n@book{a,\n year={20|24}\n}"],
+  ])("skips %s that is commented out", (_name, after) => {
+    expect(follow("@book{a,\n year={20|24}\n}", after.replace("|", ""))).toBe(after);
+  });
+
+  it("does not take a percent sign in a value for a comment", () => {
+    const [before, after] = ["@book{a,x={5 % of},y={20|24}}", '@book{a,z=1,x="5 % of",y={20|24}}'];
+    expect(follow(before, after.replace("|", ""))).toBe(after);
+  });
+
+  it("stays in a number that gets braces or loses them", () => {
+    expect(follow("@book{a,year=20|24}", "@book{a,year={2025}}")).toBe("@book{a,year={20|25}}");
+    expect(follow("@book{a,year={20|24}, % \"new\"\n x=1}", "@book{a,\n year = 2025,\n x=1}")).toBe("@book{a,\n year = 20|25,\n x=1}");
+  });
+
   it("stays in the entry if the field is gone", () => {
     const [before, after] = ["@book{a,\n year={2024}\n}\n", "@book{a,\n date={2024}\n}\n@book{b,\n year={2024}\n}\n"];
     const found = fieldFinder(before, after)(before.indexOf("2024"));
     expect(found?.isSameField).toBe(false);
     expect(found?.position).toBeLessThan(after.indexOf("@book{b"));
+  });
+
+  it("does not go behind the entry if the field is gone", () => {
+    const after = "@misc{a,date = {2025},year = {2023}}\n% @book{b,\n%  n = {1}\n% }\n";
+    const found = fieldFinder("@misc{a,\n  title = 2025,\n  year = 2023\n}\n", after)(20);
+    expect(found?.position).toBeLessThanOrEqual(after.indexOf("}\n%"));
   });
 
   it("knows the text above the first entry", () => {

@@ -76,19 +76,32 @@ function singleChange(before: string, after: string): TextChange[] {
 
 const shifted = ({ from, to, insert }: TextChange, by: number): TextChange => ({ from: from + by, to: to + by, insert });
 
-interface Part {
-  name: string;
+interface Range {
   from: number;
   to: number;
 }
 
-interface Entry extends Part {
-  /** The start of the entry has no name. The text behind its closing bracket is called "}". */
-  fields: Part[];
+interface Part extends Range {
+  name: string;
 }
 
-/** The start of an entry with its key, a word that can be the name of a field, or a character that opens or closes. */
-const TOKEN = /(@[\p{L}\p{M}\p{N}_-]+\s*(?:\{\s*(?!")[^\s,{}=]*|\(\s*(?!")[^\s,{}=)]*|[{(]))|[\p{L}\p{M}\p{N}_-]+\s*(=)?|[{}()"]/gu;
+interface Field extends Part {
+  /** Where the text between the first and the last brace or quote is. */
+  value?: { from: number; to?: number };
+}
+
+interface Entry extends Part {
+  key: string;
+  /** The start of the entry has no name. The text behind its closing bracket is called "}". */
+  fields: Field[];
+}
+
+/**
+ * The start of an entry with its key, a comment, a word that can be the name of a field, or a character that
+ * opens or closes. Comments are possible before the key too.
+ */
+const TOKEN =
+  /@([\p{L}\p{M}\p{N}_-]+)\s*([{(])(?:\s|%[^\n]*\n)*((?!["%])[^\s,{}=]*)|%[^\n]*|[\p{L}\p{M}\p{N}_-]+\s*(=)?|[{}()"]/gu;
 
 /** The entries of a text, named by type and key, with their fields. The text above them is an entry without a name. */
 function readEntries(text: string): Entry[] {
@@ -97,48 +110,71 @@ function readEntries(text: string): Entry[] {
     const last = parts[parts.length - 1];
     if (last) last.to = to;
   };
-  let fields: Part[] = [];
-  const startEntry = (name: string, from: number) => {
+  let field: Field = { name: "", from: 0, to: text.length };
+  const startEntry = (type: string, key: string, from: number) => {
     endLast(entries, from);
-    endLast(fields, from);
-    fields = [{ name: "", from, to: text.length }];
-    entries.push({ name, from, to: text.length, fields });
+    field.to = from;
+    field = { name: "", from, to: text.length };
+    entries.push({ name: `${type}{${key}`, key, from, to: text.length, fields: [field] });
   };
   const startField = (name: string, from: number, endOfLast = from) => {
-    endLast(fields, endOfLast);
-    fields.push({ name, from, to: text.length });
+    field.to = endOfLast;
+    field = { name, from, to: text.length };
+    entries[entries.length - 1]?.fields.push(field);
   };
 
-  startEntry("", 0);
+  startEntry("", "", 0);
   let close = ""; // The bracket that closes the current entry
+  let isComment = false;
   let depth = 0;
   let isQuoted = false;
   const tokens = new RegExp(TOKEN);
   for (let match = tokens.exec(text); match; match = tokens.exec(text)) {
-    const [found, header, equals] = match;
+    const [found, type, open, word = "", equals] = match;
     const { index } = match;
-    if (header) {
+    if (type) {
       const lineStart = startOfLine(text, index);
-      if (close && lineStart === null) {
+      if (close && (lineStart === null || isComment)) {
         tokens.lastIndex = index + 1; // A part of a value. Its bracket still counts.
         continue;
       }
-      startEntry(header.replace(/\s/g, "").toLowerCase(), lineStart ?? index);
-      close = header.includes("{") ? "}" : ")";
+      isComment = type.toLowerCase() === "comment";
+      close = open === "{" ? "}" : ")";
+      const key = isComment ? "" : (word.split(close)[0] ?? "");
+      tokens.lastIndex = isComment ? index + found.indexOf(open!) + 1 : index + found.length - word.length + key.length;
+      startEntry(type.toLowerCase(), key, lineStart ?? index);
       [depth, isQuoted] = [0, false];
+    } else if (found.startsWith("%")) {
+      if (depth > 0 || isQuoted || isComment) tokens.lastIndex = index + 1;
     } else if (!close) continue;
-    else if (found === "{") depth++;
-    else if (found === "}" && depth > 0) depth--;
-    else if (depth > 0) continue;
-    else if (found === '"') isQuoted = !isQuoted;
-    else if (isQuoted) continue;
+    else if (found === "{") {
+      if (depth === 0 && !isQuoted) field.value ??= { from: index + 1 };
+      depth++;
+    } else if (found === "}" && depth > 0) {
+      depth--;
+      if (depth === 0 && !isQuoted && field.value) field.value.to = index;
+    } else if (depth > 0) continue;
+    else if (found === '"' && !isComment) {
+      isQuoted = !isQuoted;
+      if (isQuoted) field.value ??= { from: index + 1 };
+      else if (field.value) field.value.to = index;
+    } else if (isQuoted) continue;
     else if (equals) startField(found.replace(/\s*=$/, "").toLowerCase(), index);
     else if (found === close) {
       startField("}", index + 1, index);
-      close = "";
+      [close, isComment] = ["", false];
     }
   }
   return entries;
+}
+
+/** The value of a field without its braces or quotes, or a single word without any. Null if it is neither. */
+function valueOf(text: string, { from, to, value }: Field): Range | null {
+  if (value) return value.to === undefined ? null : { from: value.from, to: value.to };
+  const bare = /^([^=]*=\s*)([\p{L}\p{M}\p{N}_-]+)\s*(?:,|$)/u.exec(text.slice(from, to));
+  if (!bare) return null;
+  const start = from + bare[1]!.length;
+  return { from: start, to: start + bare[2]!.length };
 }
 
 /** The start of the line if there are only spaces before the position, or else null. */
@@ -148,18 +184,21 @@ function startOfLine(text: string, position: number): number | null {
   return start === 0 || text[start - 1] === "\n" ? start : null;
 }
 
-/** The value of a field, without its braces or quotes. Null if it has none. */
-function valueOf(text: string, field: Part): Part | null {
-  const match = /^([^={"]*=\s*[{"])([^]*)[}"][^}"]*$/.exec(text.slice(field.from, field.to));
-  if (!match) return null;
-  const from = field.from + match[1]!.length;
-  return { name: "", from, to: from + match[2]!.length };
+/** An entry without its closing bracket and the text behind it. */
+function withoutRest({ from, to, fields }: Entry): Range {
+  const rest = fields.find(({ name }) => name === "}");
+  return { from, to: rest ? rest.from - 1 : to };
 }
 
 /** The part with the same name and number, if there are as many of that name as before. */
-function samePart<T extends Part>(a: T[], b: T[], part: T): T | null {
-  const [sameA, sameB] = [a, b].map((parts) => parts.filter(({ name }) => name === part.name)) as [T[], T[]];
+function samePart<T extends Part>(a: T[], b: T[], part: T, nameOf: (part: T) => string = ({ name }) => name): T | null {
+  const [sameA, sameB] = [a, b].map((parts) => parts.filter((other) => nameOf(other) === nameOf(part))) as [T[], T[]];
   return sameA.length === sameB.length ? (sameB[sameA.indexOf(part)] ?? null) : null;
+}
+
+/** The same entry. Its type can have changed. */
+function sameEntry(a: Entry[], b: Entry[], entry: Entry): Entry | null {
+  return samePart(a, b, entry) ?? (entry.key ? samePart(a, b, entry, ({ key }) => key) : null);
 }
 
 /** The part with a position. Between two parts, the end of a selection belongs to the first one. */
@@ -178,14 +217,17 @@ export function fieldFinder(before: string, after: string) {
   const [entriesA, entriesB] = [readEntries(before), readEntries(after)];
   return (position: number, side?: "start" | "end"): { position: number; isSameField: boolean } | null => {
     const entryA = partAt(entriesA, position, side === "end");
-    const entryB = entryA && samePart(entriesA, entriesB, entryA);
+    const entryB = entryA && sameEntry(entriesA, entriesB, entryA);
     if (!entryB) return null;
     const fieldA = partAt(entryA.fields, position, side === "end");
     const fieldB = fieldA && samePart(entryA.fields, entryB.fields, fieldA);
-    let [a, b]: [Part, Part] = fieldA && fieldB ? [fieldA, fieldB] : [entryA, entryB];
-    // From value to value, so that new quotes, braces or spaces around them make no difference.
-    const [valueA, valueB] = [valueOf(before, a), valueOf(after, b)];
-    if (fieldB && valueA && valueB && valueA.from <= position && position <= valueA.to) [a, b] = [valueA, valueB];
+    let [a, b]: [Range, Range] = fieldA?.name === "}" ? [entryA, entryB] : [withoutRest(entryA), withoutRest(entryB)];
+    if (fieldA && fieldB) {
+      // From value to value, so that new quotes, braces or spaces around them make no difference.
+      const [valueA, valueB] = [valueOf(before, fieldA), valueOf(after, fieldB)];
+      const isInValue = valueA && valueB && valueA.from <= position && position <= valueA.to;
+      [a, b] = isInValue ? [valueA, valueB] : [fieldA, fieldB];
+    }
     const compare = fieldB ? wordChanges : lineChanges;
     const changes = ChangeSet.of(compare(before.slice(a.from, a.to), after.slice(b.from, b.to)), a.to - a.from);
     const inPart = changes.mapPos(position - a.from, side === "start" ? 1 : -1);
