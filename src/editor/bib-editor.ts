@@ -1,9 +1,10 @@
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
-import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
+import { highlightSelectionMatches, openSearchPanel, search, searchKeymap } from "@codemirror/search";
 import { Annotation, EditorState, Transaction, type Extension } from "@codemirror/state";
 import { drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
 import { detectLineEnding, type LineEnding } from "./line-endings";
 import { minimalChange } from "./text-change";
+import { obsidianTheme } from "./theme";
 
 /** Marks changes that come from the file and not from the user. */
 const fromFile = Annotation.define<boolean>();
@@ -56,6 +57,10 @@ export class BibEditor {
     this.view.dispatch({ selection: { anchor: from }, effects: EditorView.scrollIntoView(from, { y: "center" }) });
   }
 
+  openSearch(): void {
+    openSearchPanel(this.view);
+  }
+
   focus(): void {
     this.view.focus();
   }
@@ -66,6 +71,7 @@ export class BibEditor {
 
   private createState(doc: string): EditorState {
     const extensions: Extension[] = [
+      obsidianTheme,
       lineNumbers(),
       history(),
       drawSelection(),

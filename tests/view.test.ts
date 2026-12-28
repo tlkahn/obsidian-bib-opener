@@ -2,6 +2,7 @@ import type { WorkspaceLeaf } from "obsidian";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorView } from "@codemirror/view";
 import { BibView } from "../src/view";
+import type { Scope } from "./obsidian-mock";
 
 let view: BibView;
 beforeEach(() => {
@@ -55,5 +56,14 @@ describe("BibView", () => {
     view.setEphemeralState({});
     view.setEphemeralState(undefined);
     expect(cm().state.selection.main.head).toBe(2);
+  });
+
+  // Obsidian swallows Mod+F for its own search command, which does nothing in this view.
+  it("opens the search panel with Mod+F through its own scope", () => {
+    const scope = view.scope as unknown as Scope | null;
+    expect(scope?.parent).toBe(view.app.scope);
+    const handled = scope?.keys.get("Mod+f")?.(new KeyboardEvent("keydown"));
+    expect(handled).toBe(false);
+    expect(view.contentEl.querySelector(".cm-search")).not.toBeNull();
   });
 });

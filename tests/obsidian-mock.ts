@@ -7,7 +7,19 @@ export class Notice {
   }
 }
 
+type KeyHandler = (event: KeyboardEvent) => false | void;
+
+export class Scope {
+  readonly keys = new Map<string, KeyHandler>();
+  constructor(readonly parent?: unknown) {}
+  register(modifiers: string[], key: string, handler: KeyHandler) {
+    this.keys.set([...modifiers, key].join("+"), handler);
+  }
+}
+
 export class TextFileView {
+  app = { scope: new Scope() };
+  scope: Scope | null = null;
   contentEl = Object.assign(document.createElement("div"), {
     addClass(this: HTMLElement, name: string) {
       this.classList.add(name);
