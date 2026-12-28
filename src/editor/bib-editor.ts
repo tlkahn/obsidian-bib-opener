@@ -141,7 +141,8 @@ export class BibEditor {
     if (scrollDOM.clientHeight === 0) return false; // A tab in the background
     const cursor = this.view.coordsAtPos(state.selection.main.head);
     const window = scrollDOM.getBoundingClientRect();
-    return !!cursor && cursor.bottom > window.top && cursor.top < window.bottom;
+    if (!cursor || cursor.bottom <= window.top || cursor.top >= window.bottom) return false;
+    return cursor.right > window.left && cursor.left < window.right;
   }
 
   private createState(content: string): EditorState {

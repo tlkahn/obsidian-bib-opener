@@ -367,6 +367,28 @@ async function mainCases() {
       assert.deepEqual(seen, { scrolled: true, kept: true, sideways: true, opened: 0 });
     });
 
+    await check("settings do not scroll sideways to a cursor that was out of sight", async () => {
+      await open("long.bib", { focus: true });
+      const seen = await o.run(async () => {
+        const plugin = app.plugins.plugins["bib-opener"];
+        const view = cm();
+        const set = async (lineWrapping, lineNumbers) => {
+          await plugin.changeSettings({ lineWrapping, lineNumbers });
+          await sleep(300);
+        };
+        await set(false, true);
+        view.dispatch({ selection: { anchor: 25 } });
+        await sleep(200);
+        view.scrollDOM.scrollLeft = 900;
+        await sleep(200);
+        await set(false, false);
+        const sideways = view.scrollDOM.scrollLeft;
+        await set(true, true);
+        return sideways;
+      });
+      assert.equal(seen, 900);
+    });
+
     await check("the commands are not offered in a note", async () => {
       const offered = await o.run(async () => {
         await app.workspace.getLeaf(false).openFile(file("note.md"), { active: true });
