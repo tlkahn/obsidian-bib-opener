@@ -9,7 +9,7 @@ import { bibtexFolding } from "./bibtex-folding";
 import { bibtexLanguage } from "./bibtex-language";
 import { lineBreaks, readLineBreaks, setLineBreaks, writeLineBreaks } from "./line-breaks";
 import { literalSearch } from "./literal-search";
-import { mapSelection, safeSelection } from "./safe-selection";
+import { mapSelection, outOfLetters, safeSelection } from "./safe-selection";
 import { fieldFinder, lineChanges } from "./text-change";
 import { obsidianTheme } from "./theme";
 
@@ -31,7 +31,7 @@ function selectionAfterUpdate({ doc, selection: { main } }: EditorState, changes
     }
   }
   // Typing would replace a selection, so if it is not certain, only a cursor stays.
-  const head = find.cursor(main.head);
+  const head = find.cursor(main.head, !main.empty && main.head === main.to ? "end" : undefined);
   if (head) return EditorSelection.single(head.position);
   return mapSelection(EditorSelection.create([EditorSelection.cursor(main.head)]), changes);
 }
@@ -81,7 +81,7 @@ export class BibEditor {
     this.staleDrag = true;
     this.view.dispatch({
       changes,
-      selection: selectionAfterUpdate(state, changes, text),
+      selection: outOfLetters(selectionAfterUpdate(state, changes, text), text),
       effects: [setLineBreaks.of(breaks), this.history.reconfigure([])],
       annotations: fromFile.of(true),
     });
