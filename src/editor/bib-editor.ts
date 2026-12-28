@@ -93,6 +93,17 @@ export class BibEditor {
     return writeLineBreaks(this.view.state);
   }
 
+  /** The text with "\n" as the only line break. */
+  get text(): string {
+    return this.view.state.doc.toString();
+  }
+
+  /** Zero-based. */
+  get cursorLine(): number {
+    const { doc, selection } = this.view.state;
+    return doc.lineAt(selection.main.head).number - 1;
+  }
+
   /** @param line zero-based, as in Obsidian's ephemeral state. Clamped to the document. */
   goToLine(line: number): void {
     const { doc } = this.view.state;

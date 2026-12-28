@@ -25,6 +25,8 @@ async function mainCases() {
     "mixed.bib": "@misc{a,\r\n}\n",
     "other.bib": "@misc{other,\n}\n",
     "note.md": "[[refs.bib]]\n",
+    "entries.bib": "@misc{a,\n}\n\n@book{knuth:84,\n  title = {{TeX}book},\n  author = {Knuth, Donald},\n  year = 1984\n}\n",
+    "link.md": "[[entries.bib#knuth:84]]\n",
   };
   const o = await startObsidian({ files });
   const disk = (name) => readFile(join(o.vault, name), "utf8");
@@ -202,11 +204,12 @@ async function mainCases() {
           typing.push(await measure(() => cm().dispatch({ changes: { from: 10, insert: "x" }, userEvent: "input.type" })));
         }
         result.type = Math.max(...typing);
+        result.entries = await measure(() => app.workspace.activeLeaf.view.getEntries());
         result.save = await measure(() => app.workspace.activeLeaf.view.save());
         return result;
       });
       console.log(`      ${JSON.stringify(times)} ms for ${(text.length / 1e6).toFixed(1)} MB`);
-      assert.ok(times.open < 1500 && times.jump < 500 && times.type < 100, JSON.stringify(times));
+      assert.ok(times.open < 1500 && times.jump < 500 && times.type < 100 && times.entries < 500, JSON.stringify(times));
     });
 
     await check("replace all writes a LaTeX command literally", async () => {
@@ -229,6 +232,49 @@ async function mainCases() {
       });
       assert.equal(matches, 2);
       assert.equal(await disk("other.bib"), "title={\\textit{Bar} \\textit{Bar}}\n");
+    });
+
+    const cursorLine = () => o.run(() => cm().state.doc.lineAt(cm().state.selection.main.head).number);
+
+    await check("a link with a key goes to the entry, also when the file is not open yet", async () => {
+      await o.run(async () => {
+        await app.workspace.getLeaf(false).openFile(file("link.md"));
+        await app.workspace.openLinkText("entries.bib#knuth:84", "link.md");
+        await sleep(300);
+      });
+      assert.equal(await cursorLine(), 4);
+    });
+
+    await check("go to entry finds by title and moves the cursor", async () => {
+      await open("entries.bib", { line: 0, focus: true });
+      await o.run(() => app.commands.executeCommandById("bib-opener:go-to-entry"));
+      await o.insertText("texbook");
+      await o.run(() => sleep(300));
+      if (process.env.E2E_SHOTS) await o.screenshot(join(process.env.E2E_SHOTS, "modal.png"));
+      await o.press("Enter", "Enter", 13, 0, "\r");
+      await o.run(() => sleep(300));
+      assert.equal(await cursorLine(), 4);
+      assert.equal(await o.run(() => cm().hasFocus), true);
+    });
+
+    await check("copy citation offers pandoc syntax", async () => {
+      // Keeps the text away from the real clipboard.
+      const copied = await o.run(async () => {
+        let text = "";
+        navigator.clipboard.writeText = async (t) => void (text = t);
+        app.commands.executeCommandById("bib-opener:copy-citation");
+        await sleep(100);
+        return text;
+      });
+      assert.equal(copied, "[@knuth:84]");
+    });
+
+    await check("the commands are not offered in a note", async () => {
+      const offered = await o.run(async () => {
+        await app.workspace.getLeaf(false).openFile(file("note.md"), { active: true });
+        return app.commands.commands["bib-opener:go-to-entry"].checkCallback(true);
+      });
+      assert.equal(offered, false);
     });
 
     await check("caret, selection and panels follow the dark theme", async () => {

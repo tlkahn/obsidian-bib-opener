@@ -1,4 +1,5 @@
-import { Scope, TextFileView, type WorkspaceLeaf } from "obsidian";
+import { Notice, Scope, TextFileView, type WorkspaceLeaf } from "obsidian";
+import { readEntries, type BibEntry } from "./bib/entries";
 import { BibEditor } from "./editor/bib-editor";
 
 export const BIB_VIEW_TYPE = "bib-opener";
@@ -47,11 +48,39 @@ export class BibView extends TextFileView {
     this.editor.load("");
   }
 
+  getEntries(): BibEntry[] {
+    return readEntries(this.editor.text);
+  }
+
+  entryAtCursor(): BibEntry | undefined {
+    const line = this.editor.cursorLine;
+    return this.getEntries().find(({ firstLine, lastLine }) => firstLine <= line && line <= lastLine);
+  }
+
+  /**
+   * The entry may come from an older state of the file, so it is looked up again.
+   * @returns false if it is not there any more
+   */
+  goToEntry({ key, occurrence }: Pick<BibEntry, "key" | "occurrence">): boolean {
+    const entry = this.getEntries().find((e) => e.key === key && e.occurrence === occurrence);
+    if (entry) this.editor.goToLine(entry.firstLine);
+    return entry !== undefined;
+  }
+
   setEphemeralState(state: unknown): void {
     super.setEphemeralState(state);
-    const { line, focus } = (state ?? {}) as { line?: unknown; focus?: unknown };
+    const { line, focus, subpath } = (state ?? {}) as { line?: unknown; focus?: unknown; subpath?: unknown };
     if (typeof line === "number") this.editor.goToLine(line);
+    // The part after "#" in a link: [[refs.bib#key]]
+    if (typeof subpath === "string" && subpath.length > 1) {
+      const key = subpath.replace(/^#/, "");
+      if (!this.goToEntry({ key, occurrence: 0 })) new Notice(`There is no entry "${key}" in this file.`);
+    }
     if (focus) this.editor.focus();
+  }
+
+  focus(): void {
+    this.editor.focus();
   }
 
   async onClose(): Promise<void> {
