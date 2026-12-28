@@ -23,10 +23,10 @@ function selectionAfterUpdate({ doc, selection: { main } }: EditorState, changes
     const isSame = text.slice(Math.min(anchor, head), Math.max(anchor, head)) === before.slice(main.from, main.to);
     if (isSame && anchor <= head === main.anchor <= main.head) return EditorSelection.single(anchor, head);
   }
-  if (head !== null) return EditorSelection.single(head);
   // A selection with changes in it could grow over new entries.
   let isChanged = false;
   changes.iterChangedRanges((from, to) => (isChanged ||= from < main.to && to > main.from));
+  if (head !== null && (main.empty || isChanged)) return EditorSelection.single(head);
   const range = isChanged ? EditorSelection.cursor(main.head) : main;
   return mapSelection(EditorSelection.create([range]), changes);
 }

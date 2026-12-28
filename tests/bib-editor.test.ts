@@ -224,6 +224,14 @@ describe("selection", () => {
     expect(editor.view.state.sliceDoc(from, to)).toBe("title={Old}");
   });
 
+  it("keeps a selection from a comment to an entry when another entry changes", () => {
+    const text = "% old\n@book{a,title={A}}\n@book{b,title={B}}\n";
+    editor.load(text);
+    editor.view.dispatch({ selection: { anchor: 0, head: 24 } });
+    editor.update(text.replace("{B}", "{C}"));
+    expect(editor.view.state.selection.main).toMatchObject({ anchor: 0, head: 24 });
+  });
+
   it("follows its entry when entries change places", () => {
     const [a, b] = ["@book{a,title={Old}}\n", "@book{b,title={Other}}\n"];
     editor.load(a + b);

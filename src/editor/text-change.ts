@@ -76,42 +76,55 @@ function singleChange(before: string, after: string): TextChange[] {
 
 const shifted = ({ from, to, insert }: TextChange, by: number): TextChange => ({ from: from + by, to: to + by, insert });
 
-const isEntryLabel = (text: string) => text.startsWith("@");
+interface Part {
+  name: string;
+  from: number;
+  to: number;
+}
+
+/** Splits a text at the given places. Each part runs to the start of the next one. */
+function partsFrom(starts: { name: string; from: number }[], end: number): Part[] {
+  return starts.map(({ name, from }, i) => ({ name, from, to: starts[i + 1]?.from ?? end }));
+}
+
+/** The entries of a text, named by type and key. */
+function entriesOf(text: string): Part[] {
+  const headers = text.matchAll(/^[^\S\n]*@[\p{L}\p{M}\p{N}_-]+\s*[{(]\s*[^\s,]+/gmu);
+  const starts = [...headers].map((match) => ({ name: match[0].replace(/\s/g, "").toLowerCase(), from: match.index }));
+  return partsFrom(starts, text.length);
+}
+
+/** The parts of an entry: its start up to the first field, without a name, and then the fields. */
+function fieldsOf(entry: string): Part[] {
+  const words = [...entry.matchAll(/([\p{L}\p{M}\p{N}_-]+)\s*(=)?/gu)].filter((match) => match[2]);
+  const starts = words.map((match) => ({ name: match[1]!.toLowerCase(), from: match.index }));
+  return partsFrom([{ name: "", from: 0 }, ...starts], entry.length);
+}
+
+/** The part with the same name in both lists, if there is only one of them in each. */
+function samePart(a: Part[], b: Part[], position: number): [Part, Part] | null {
+  const part = a.find(({ from, to }) => from <= position && position < to) ?? a.find(({ to }) => to === position);
+  if (!part) return null;
+  const [sameA, sameB] = [a, b].map((parts) => parts.filter(({ name }) => name === part.name));
+  return sameA!.length === 1 && sameB!.length === 1 ? [part, sameB![0]!] : null;
+}
 
 /**
- * Finds a position again by the key of its entry and the name of its field, also if entries have moved.
+ * Finds a position again by the key of its entry and the name of its field, wherever they are now and
+ * however they are laid out.
  * @returns null if key or name are missing or not unique
  */
 export function followField(before: string, after: string, position: number): number | null {
-  const a = splitLines(before);
-  const b = splitLines(after);
-  let line = 0;
-  let column = position;
-  while (line < a.length - 1 && column >= a[line]!.length) column -= a[line++]!.length;
-  const labelsA = a.map(label);
-  const labelsB = b.map(label);
-  let entryA = line;
-  while (entryA >= 0 && !isEntryLabel(labelsA[entryA] ?? "")) entryA--;
-  const entryB = onlyIndex(labelsB, labelsA[entryA]);
-  if (entryB === null || onlyIndex(labelsA, labelsA[entryA]) === null) return null;
-
-  const fieldsOf = (labels: string[], entry: number) => {
-    const next = labels.findIndex((text, i) => i > entry && isEntryLabel(text));
-    return labels.slice(entry, next < 0 ? undefined : next);
-  };
-  const field = labelsA[line];
-  const fieldB = onlyIndex(fieldsOf(labelsB, entryB), field);
-  if (fieldB === null || onlyIndex(fieldsOf(labelsA, entryA), field) === null) return null;
-
-  const target = b[entryB + fieldB]!;
-  const changes = ChangeSet.of(wordChanges(a[line]!, target), a[line]!.length);
-  const start = b.slice(0, entryB + fieldB).reduce((sum, text) => sum + text.length, 0);
-  return start + changes.mapPos(column, -1);
-}
-
-function onlyIndex(items: string[], item: string | undefined): number | null {
-  const index = item === undefined ? -1 : items.indexOf(item);
-  return index >= 0 && items.lastIndexOf(item!) === index ? index : null;
+  const entries = samePart(entriesOf(before), entriesOf(after), position);
+  if (!entries) return null;
+  const [entryA, entryB] = entries;
+  const [textA, textB] = [before.slice(entryA.from, entryA.to), after.slice(entryB.from, entryB.to)];
+  const fields = samePart(fieldsOf(textA), fieldsOf(textB), position - entryA.from);
+  if (!fields) return null;
+  const [fieldA, fieldB] = fields;
+  const changes = wordChanges(textA.slice(fieldA.from, fieldA.to), textB.slice(fieldB.from, fieldB.to));
+  const inField = ChangeSet.of(changes, fieldA.to - fieldA.from).mapPos(position - entryA.from - fieldA.from, -1);
+  return entryB.from + fieldB.from + inField;
 }
 
 /** The entry key or field name that a line starts with. Other lines stand for themselves. */
