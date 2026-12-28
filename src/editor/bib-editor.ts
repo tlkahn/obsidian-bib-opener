@@ -1,16 +1,16 @@
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
-import { bracketMatching, foldGutter, foldKeymap } from "@codemirror/language";
+import { bracketMatching, foldGutter, foldKeymap, syntaxTree, type MatchResult } from "@codemirror/language";
 import { highlightSelectionMatches, openSearchPanel, searchKeymap } from "@codemirror/search";
-import { Annotation, Compartment, EditorSelection, EditorState, type ChangeSet } from "@codemirror/state";
-import { drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
+import { Annotation, Compartment, EditorSelection, EditorState, type ChangeSet, type Range } from "@codemirror/state";
+import { Decoration, drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
 import { bibtexColors } from "./bibtex-colors";
 import { bibtexFolding } from "./bibtex-folding";
 import { bibtexLanguage } from "./bibtex-language";
 import { lineBreaks, readLineBreaks, setLineBreaks, writeLineBreaks } from "./line-breaks";
 import { literalSearch } from "./literal-search";
 import { mapSelection, safeSelection } from "./safe-selection";
-import { followField, lineChanges } from "./text-change";
+import { fieldFinder, lineChanges } from "./text-change";
 import { obsidianTheme } from "./theme";
 
 /** Marks changes that come from the file and not from the user. */
@@ -22,18 +22,30 @@ const fromFile = Annotation.define<boolean>();
  */
 function selectionAfterUpdate({ doc, selection: { main } }: EditorState, changes: ChangeSet, text: string): EditorSelection {
   const before = doc.toString();
-  const head = followField(before, text, main.head);
-  const anchor = main.empty ? head : followField(before, text, main.anchor);
-  if (head !== null && anchor !== null) {
-    const isSame = text.slice(Math.min(anchor, head), Math.max(anchor, head)) === before.slice(main.from, main.to);
-    if (isSame && anchor <= head === main.anchor <= main.head) return EditorSelection.single(anchor, head);
+  const find = fieldFinder(before, text);
+  if (!main.empty) {
+    const [from, to] = [find(main.from, "start"), find(main.to, "end")];
+    const isSame =
+      from?.isSameField && to?.isSameField && text.slice(from.position, to.position) === before.slice(main.from, main.to);
+    if (isSame) {
+      const isForward = main.anchor < main.head;
+      return isForward ? EditorSelection.single(from.position, to.position) : EditorSelection.single(to.position, from.position);
+    }
   }
-  if (head !== null) return EditorSelection.single(head);
-  // A selection with changes in it could grow over new entries.
-  let isChanged = false;
-  changes.iterChangedRanges((from, to) => (isChanged ||= from < main.to && to > main.from));
-  const range = isChanged ? EditorSelection.cursor(main.head) : main;
-  return mapSelection(EditorSelection.create([range]), changes);
+  // Typing would replace a selection, so if it is not certain, only a cursor stays.
+  const head = find(main.head);
+  if (head) return EditorSelection.single(head.position);
+  return mapSelection(EditorSelection.create([EditorSelection.cursor(main.head)]), changes);
+}
+
+const pairedBracket = Decoration.mark({ class: "cm-matchingBracket" });
+const unpairedBracket = Decoration.mark({ class: "cm-nonmatchingBracket" });
+
+/** Large texts are read in steps. Before the end is reached, a bracket can look unpaired although it is not. */
+function markBrackets({ start, end, matched }: MatchResult, state: EditorState): Range<Decoration>[] {
+  if (!matched && syntaxTree(state).length < state.doc.length) return [];
+  const mark = matched ? pairedBracket : unpairedBracket;
+  return [start, ...(end ? [end] : [])].map(({ from, to }) => mark.range(from, to));
 }
 
 /** The CodeMirror side of the view. It knows nothing about Obsidian. */
@@ -125,7 +137,7 @@ export class BibEditor {
         bibtexFolding,
         lineNumbers(),
         foldGutter(),
-        bracketMatching({ brackets: "{}" }), // Parentheses in values are often unpaired: 1) 2)
+        bracketMatching({ brackets: "{}", renderMatch: markBrackets }), // Parentheses in values are often unpaired: 1) 2)
         closeBrackets(),
         this.history.of(history()),
         drawSelection(),
@@ -142,6 +154,13 @@ export class BibEditor {
           },
           dragend: () => {
             this.dragging = false;
+          },
+          paste: (event) => {
+            // An image, for example. CodeMirror would replace the selection with nothing.
+            const data = event.clipboardData;
+            const ignore = !!data && !data.getData("text/plain") && !data.getData("text/uri-list");
+            if (ignore) event.preventDefault();
+            return ignore;
           },
           drop: (event) => {
             // CodeMirror would delete the old place of the dragged text, and read files with a delay.

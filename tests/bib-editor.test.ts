@@ -1,5 +1,5 @@
 import { cursorLineEnd, deleteCharBackward, deleteCharForward, isolateHistory, redo, undo } from "@codemirror/commands";
-import { foldAll, foldCode, foldedRanges, foldEffect } from "@codemirror/language";
+import { foldAll, foldCode, foldedRanges, foldEffect, syntaxTree } from "@codemirror/language";
 import { selectNextOccurrence } from "@codemirror/search";
 import { EditorSelection } from "@codemirror/state";
 import { EditorView, runScopeHandlers } from "@codemirror/view";
@@ -317,6 +317,34 @@ describe("brackets and folding", () => {
       expect(editor.getText()).toBe("\n");
     });
 
+    it("checks the fold of an unfinished block again when text is added below", () => {
+      const start = "@comment{\n@misc{first, year=2023}\n";
+      editor.load(start);
+      foldAll(editor.view);
+      expect(folds()).toBe(1);
+      const whole = `${start}@misc{second, year=2024}\n% }\n`;
+      editor.update(whole);
+      foldAll(editor.view);
+      expect(folds()).toBe(1);
+      editor.update(`%${whole.slice(1)}`);
+      expect(folds()).toBe(0);
+    });
+
+    it("opens a fold whose first line has become part of a value", () => {
+      const before = '%misc(a, note="Example:\n@comment((\n")\n@misc{active, year=2024}\n% )\n';
+      for (const change of [
+        () => editor.view.dispatch({ changes: { from: 0, to: 1, insert: "@" } }),
+        () => editor.update(`@${before.slice(1)}`),
+      ]) {
+        editor.load(before);
+        editor.view.dispatch({ selection: { anchor: 24 } });
+        foldCode(editor.view);
+        expect(folds()).toBe(1);
+        change();
+        expect(folds()).toBe(0);
+      }
+    });
+
     it("opens a fold whose first line has become part of a comment", () => {
       const before = "%comment{\n@comment(\n}\n@misc{active, year=2024}\n% )\n";
       for (const change of [
@@ -372,6 +400,17 @@ describe("brackets and folding", () => {
       press("ArrowDown", { altKey: true });
       expect(editor.getText()).toBe(`% x\n${text}`);
       expect(folds()).toBe(1);
+    });
+
+    it("undo of a mass edit keeps the folds of all entries", () => {
+      editor.load(Array.from({ length: 500 }, (_, i) => `@misc{k${i},\n year=2023\n}\n`).join(""));
+      const found = [...editor.getText().matchAll(/2023/g)];
+      const changes = found.map(({ index }) => ({ from: index, to: index + 4, insert: "2024" }));
+      editor.view.dispatch({ changes, selection: { anchor: 0 }, userEvent: "input.replace.all" });
+      foldAll(editor.view);
+      undo(editor.view);
+      expect(editor.getText()).not.toContain("2024");
+      expect(folds()).toBe(500);
     });
 
     it("replacing in all of them stays fast", () => {
@@ -501,6 +540,56 @@ describe("selection", () => {
     expect(editor.view.state.sliceDoc(from, to)).toBe("title={Old}");
   });
 
+  it("does not follow its old text to another entry", () => {
+    editor.load("@book{a,\n year={2024}\n}\n");
+    editor.view.dispatch({ selection: { anchor: 16, head: 20 } });
+    editor.update("@book{a,\n year={2025}\n}\n@book{b,\n year={2024}\n}\n");
+    const { empty, head } = editor.view.state.selection.main;
+    expect({ empty, inField: head >= 16 && head <= 20 }).toEqual({ empty: true, inField: true });
+  });
+
+  it("does not follow a renamed field or a renamed entry to another entry", () => {
+    const other = "@book{b,\n title={B},\n year={2024}\n}\n";
+    const renamed = ["@book{a,\n title={A},\n date={2024}\n}\n", "@book{c,\n title={A},\n year={2024}\n}\n"];
+    for (const entry of renamed) {
+      editor.load("@book{a,\n title={A},\n year={2024}\n}\n");
+      editor.view.dispatch({ selection: { anchor: 28, head: 32 } });
+      editor.update(entry + other);
+      const { empty, head } = editor.view.state.selection.main;
+      expect({ empty, inEntry: head < entry.length }).toEqual({ empty: true, inEntry: true });
+    }
+  });
+
+  it.each([
+    ["before", "@book{a,title={The Old}}", 19],
+    ["behind", "@book{a,title={Old One}}", 15],
+    ["on both sides of", "@book{a,title={The Old One}}", 19],
+  ])("keeps a selection when text is added %s it", (_place, synced, from) => {
+    for (const [anchor, head] of [[0, 3], [3, 0]] as const) {
+      editor.load("@book{a,title={Old}}");
+      editor.view.dispatch({ selection: { anchor: 15 + anchor, head: 15 + head } });
+      editor.update(synced);
+      const { main } = editor.view.state.selection;
+      expect([main.anchor, main.head]).toEqual([from + anchor, from + head]);
+    }
+  });
+
+  it("stays below the last entry when the entry gets a field", () => {
+    editor.load("@book{a,title={Old}}\n");
+    editor.view.dispatch({ selection: { anchor: 21 } });
+    const synced = "@book{a,title={Old},year=2026}\n";
+    editor.update(synced);
+    expect(editor.view.state.selection.main.head).toBe(synced.length);
+  });
+
+  it("keeps a selection from a comment to an entry when another entry changes", () => {
+    const text = "% old\n@book{a,title={A}}\n@book{b,title={B}}\n";
+    editor.load(text);
+    editor.view.dispatch({ selection: { anchor: 0, head: 24 } });
+    editor.update(text.replace("{B}", "{C}"));
+    expect(editor.view.state.selection.main).toMatchObject({ anchor: 0, head: 24 });
+  });
+
   it("follows its entry when entries change places", () => {
     const [a, b] = ["@book{a,title={Old}}\n", "@book{b,title={Other}}\n"];
     editor.load(a + b);
@@ -567,6 +656,44 @@ describe("selection", () => {
     const { anchor, head } = editor.view.state.selection.main;
     expect([anchor, head]).toEqual([12, 9]);
   });
+});
+
+it("ignores pasted files, but not pasted text", () => {
+  const paste = (text: string) => {
+    const event = new Event("paste", { bubbles: true, cancelable: true });
+    const clipboardData = { types: text ? ["text/plain"] : ["Files"], getData: (type: string) => (type === "text/plain" ? text : "") };
+    editor.view.contentDOM.dispatchEvent(Object.assign(event, { clipboardData }));
+  };
+  editor.load("title={Old}");
+  editor.view.dispatch({ selection: { anchor: 7, head: 10 } });
+  paste("");
+  expect(editor.getText()).toBe("title={Old}");
+  paste("New");
+  expect(editor.getText()).toBe("title={New}");
+});
+
+it("does not mark a bracket as unpaired before the whole text has been read", () => {
+  const marks = () => [...document.querySelectorAll(".cm-nonmatchingBracket, .cm-matchingBracket")].map((mark) => mark.className);
+  const long = `@misc{k,\n abstract={${"a".repeat(3500)}}\n}\n`;
+  editor.load(long);
+  expect(syntaxTree(editor.view.state).length).toBeLessThan(long.length);
+  editor.view.dispatch({ selection: { anchor: 6 } });
+  expect(marks()).toEqual([]);
+  editor.load("@misc{k,\n x={a}\n");
+  editor.view.dispatch({ selection: { anchor: 6 } });
+  expect(marks()).toEqual(["cm-nonmatchingBracket"]);
+  editor.load("@misc{k}\n");
+  editor.view.dispatch({ selection: { anchor: 6 } });
+  expect(marks()).toEqual(["cm-matchingBracket", "cm-matchingBracket"]);
+});
+
+it("closes a brace that is typed before a comma", () => {
+  editor.load("@misc{k, title=, year=2024}");
+  editor.view.dispatch({ selection: { anchor: 15 } });
+  const handled = editor.view.state.facet(EditorView.inputHandler).some((handle) => handle(editor.view, 15, 15, "{", () => null!));
+  expect(handled).toBe(true);
+  expect(editor.getText()).toBe("@misc{k, title={}, year=2024}");
+  expect(editor.view.state.selection.main.head).toBe(16);
 });
 
 describe("drag and drop", () => {
