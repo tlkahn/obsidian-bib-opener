@@ -132,6 +132,10 @@ describe("followField", () => {
     );
   });
 
+  it("knows entry types and names with accents", () => {
+    expect(follow("@thèse{a,\n année=1|}\n@thèse{b}", "@thèse{b}\n@thèse{a,\n x=1,\n année=1}")).toBe("@thèse{b}\n@thèse{a,\n x=1,\n année=1|}");
+  });
+
   it("finds it when the field itself changed", () => {
     expect(follow("@book{a,\n title={Old| name}\n}", "@book{z}\n@book{a,\n title = {Old new name}\n}")).toBe(
       "@book{z}\n@book{a,\n title = {Old| new name}\n}",

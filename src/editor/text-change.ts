@@ -116,7 +116,7 @@ function onlyIndex(items: string[], item: string | undefined): number | null {
 
 /** The entry key or field name that a line starts with. Other lines stand for themselves. */
 function label(line: string): string {
-  const match = /^\s*(?:@[\w-]+\s*[{(]\s*[^\s,]+|[\w-]+\s*=)/.exec(line);
+  const match = /^\s*(?:@[\p{L}\p{M}\p{N}_-]+\s*[{(]\s*[^\s,]+|[\p{L}\p{M}\p{N}_-]+\s*=)/u.exec(line);
   return match ? match[0].replace(/\s/g, "").toLowerCase() : line;
 }
 
