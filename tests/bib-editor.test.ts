@@ -1,4 +1,6 @@
 import { redo, undo } from "@codemirror/commands";
+import { foldCode, foldedRanges } from "@codemirror/language";
+import { EditorView } from "@codemirror/view";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BibEditor } from "../src/editor/bib-editor";
 
@@ -119,5 +121,30 @@ describe("goToLine", () => {
     editor.load("a\nbcd\n");
     editor.goToLine(line);
     expect(editor.view.state.selection.main.head).toBe(offset);
+  });
+});
+
+describe("brackets and folding", () => {
+  /** Runs the input handlers, as a real key press does. */
+  function press(char: string) {
+    const { from, to } = editor.view.state.selection.main;
+    const handlers = editor.view.state.facet(EditorView.inputHandler);
+    const insert = () => editor.view.state.update({ changes: { from, to, insert: char }, selection: { anchor: from + 1 } });
+    if (!handlers.some((handler) => handler(editor.view, from, to, char, insert))) editor.view.dispatch(insert());
+  }
+
+  it("closes a brace but not a quote", () => {
+    editor.load("");
+    press("{");
+    expect(editor.getText()).toBe("{}");
+    press("\\");
+    press('"');
+    expect(editor.getText()).toBe('{\\"}');
+  });
+
+  it("folds an entry", () => {
+    editor.load("@misc{k,\n}\n");
+    foldCode(editor.view);
+    expect(foldedRanges(editor.view.state).size).toBe(1);
   });
 });

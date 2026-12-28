@@ -1,7 +1,11 @@
+import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { bracketMatching, foldGutter, foldKeymap } from "@codemirror/language";
 import { highlightSelectionMatches, openSearchPanel, search, searchKeymap } from "@codemirror/search";
 import { Annotation, EditorState, Transaction, type Extension } from "@codemirror/state";
 import { drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
+import { bibtexFolding } from "./bibtex-folding";
+import { bibtexLanguage } from "./bibtex-language";
 import { detectLineEnding, type LineEnding } from "./line-endings";
 import { minimalChange } from "./text-change";
 import { obsidianTheme } from "./theme";
@@ -72,14 +76,19 @@ export class BibEditor {
   private createState(doc: string): EditorState {
     const extensions: Extension[] = [
       obsidianTheme,
+      bibtexLanguage,
+      bibtexFolding,
       lineNumbers(),
+      foldGutter(),
+      bracketMatching(),
+      closeBrackets(),
       history(),
       drawSelection(),
       highlightActiveLine(),
       highlightSelectionMatches(),
       search({ top: true }),
       EditorView.lineWrapping,
-      keymap.of([...searchKeymap, ...historyKeymap, ...defaultKeymap, indentWithTab]),
+      keymap.of([...closeBracketsKeymap, ...foldKeymap, ...searchKeymap, ...historyKeymap, ...defaultKeymap, indentWithTab]),
       EditorView.updateListener.of((update) => {
         if (update.docChanged && !update.transactions.some((tr) => tr.annotation(fromFile))) this.onChange();
       }),

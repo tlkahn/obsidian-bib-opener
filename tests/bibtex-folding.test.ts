@@ -1,0 +1,40 @@
+import { Text } from "@codemirror/state";
+import { describe, expect, it } from "vitest";
+import { entryFoldRange } from "../src/editor/bibtex-folding";
+
+/** The document after folding the entry on the given line, with "..." for the hidden part. */
+function folded(text: string, lineNumber = 1): string | null {
+  const doc = Text.of(text.split("\n"));
+  const range = entryFoldRange(doc, doc.line(lineNumber).from);
+  return range && `${text.slice(0, range.from)}...${text.slice(range.to)}`;
+}
+
+describe("entryFoldRange", () => {
+  it.each([
+    ["an entry", "@misc{k,\n f = {a}\n}\nrest", "@misc{k,...}\nrest"],
+    ["nested braces", "@misc{k,\n f = {a {b}\n c}\n}\n@misc{l}", "@misc{k,...}\n@misc{l}"],
+    ["a closing brace after the last field", "@misc{k,\n f = {a}}\n", "@misc{k,...}\n"],
+    ["parentheses", "@misc(k,\n f = {a) b}\n)\n", "@misc(k,...)\n"],
+    ["a quoted value with a parenthesis", '@misc(k,\n f = "a) b"\n)\n', "@misc(k,...)\n"],
+    ["a comment block with entries", "@comment{\n@misc{k,\n}\n}\nrest", "@comment{...}\nrest"],
+  ])("folds %s", (_name, text, expected) => {
+    expect(folded(text)).toBe(expected);
+  });
+
+  it.each([
+    ["a one-line entry", "@misc{k, f = 1}\nrest"],
+    ["text", "text {\n}"],
+    ["a field line", " f = {\n a}"],
+    ["@comment without a brace", "@comment text\n}"],
+  ])("does not fold %s", (_name, text) => {
+    expect(folded(text)).toBeNull();
+  });
+
+  it("stops an unclosed entry before the next one", () => {
+    expect(folded("@misc{k,\n f = {a\n\n@book{b,\n}")).toBe("@misc{k,...\n\n@book{b,\n}");
+  });
+
+  it("folds an unclosed last entry up to the end of its text", () => {
+    expect(folded("@misc{k,\n f = {a\n\n")).toBe("@misc{k,...\n\n");
+  });
+});
