@@ -574,6 +574,30 @@ describe("selection", () => {
     }
   });
 
+  it.each([
+    ["@book{a,author={John Smith}}", "John", "@book{a,author={John Brown and John Smith}}", 31],
+    ["@book{a,title={中国文学史}}", "文学", "@book{a,title={新编中国文学史纲要}}", 19],
+    ["@book{a,author={John Smith}}", "John", "@book{a,author={John Brown and Smith, John}}", null],
+    ["@book{a,author={John Smith and John Brown}}", "John", "@book{a,author={John Brown and John Smith}}", null],
+    ["@book{a,author={John Smith and John Brown}}", "John", "@book{a,year=1,author={John Smith and John Brown}}", 23],
+  ])("keeps a selection only if it is clear which text it was: %s %s", (before, selected, after, expected) => {
+    editor.load(before);
+    const anchor = before.indexOf(selected);
+    editor.view.dispatch({ selection: { anchor, head: anchor + selected.length } });
+    editor.update(after);
+    const { empty, from } = editor.view.state.selection.main;
+    expect(empty ? null : from).toBe(expected);
+  });
+
+  it.each(["% note\n year={2025}\n}", "}\n% note\n"])("keeps a selected line above %j", (rest) => {
+    const start = "@book{a,\n title={A},\n";
+    editor.load(start + rest);
+    editor.view.dispatch({ selection: { anchor: 9, head: 21 } });
+    editor.update(`${start} author={B},\n${rest}`);
+    const { from, to } = editor.view.state.selection.main;
+    expect([from, to]).toEqual([9, 21]);
+  });
+
   it("stays below the last entry when the entry gets a field", () => {
     editor.load("@book{a,title={Old}}\n");
     editor.view.dispatch({ selection: { anchor: 21 } });

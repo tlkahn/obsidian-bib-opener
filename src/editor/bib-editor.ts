@@ -24,16 +24,14 @@ function selectionAfterUpdate({ doc, selection: { main } }: EditorState, changes
   const before = doc.toString();
   const find = fieldFinder(before, text);
   if (!main.empty) {
-    const [from, to] = [find(main.from, "start"), find(main.to, "end")];
-    const isSame =
-      from?.isSameField && to?.isSameField && text.slice(from.position, to.position) === before.slice(main.from, main.to);
-    if (isSame) {
+    const found = find.selection(main.from, main.to);
+    if (found) {
       const isForward = main.anchor < main.head;
-      return isForward ? EditorSelection.single(from.position, to.position) : EditorSelection.single(to.position, from.position);
+      return isForward ? EditorSelection.single(found.from, found.to) : EditorSelection.single(found.to, found.from);
     }
   }
   // Typing would replace a selection, so if it is not certain, only a cursor stays.
-  const head = find(main.head);
+  const head = find.cursor(main.head);
   if (head) return EditorSelection.single(head.position);
   return mapSelection(EditorSelection.create([EditorSelection.cursor(main.head)]), changes);
 }
