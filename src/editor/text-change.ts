@@ -88,6 +88,8 @@ interface Part extends Range {
 interface Field extends Part {
   /** The position behind the equals sign. */
   start?: number;
+  /** Where the last part of the value ends. A comma and comments can follow. */
+  end?: number;
   /** Where the text between the first and the last brace or quote is. */
   value?: { from: number; to?: number };
   /** Whether the value has several parts, as in: jan # "--" # feb */
@@ -171,17 +173,22 @@ function readEntries(text: string): Entry[] {
       depth++;
     } else if (found === "}" && depth > 0) {
       depth--;
+      if (depth === 0 && !isQuoted) field.end = index + 1;
       if (depth === 0 && !isQuoted && field.value) field.value.to = index;
     } else if (depth > 0) continue;
     else if (found === '"' && !isComment) {
       isQuoted = !isQuoted;
+      field.end = index + 1;
       if (isQuoted) field.value ??= { from: index + 1 };
       else if (field.value) field.value.to = index;
     } else if (isQuoted) continue;
     else if (found === "#") field.isJoined = true;
     else if (name) {
       EQUALS.lastIndex = tokens.lastIndex;
-      if (isComment || !EQUALS.test(text)) continue;
+      if (isComment || !EQUALS.test(text)) {
+        field.end = tokens.lastIndex;
+        continue;
+      }
       startField(name.toLowerCase(), startOfLine(text, index) ?? index);
       field.start = tokens.lastIndex = EQUALS.lastIndex;
     }
@@ -207,15 +214,18 @@ function valueOf(text: string, { start, to, value, isJoined }: Field): Range | n
  * The name, the value or the rest of a field, with the same part of the other field. They are compared
  * separately, so that new quotes, braces or spaces make no difference, and a name is not found in a value.
  */
-function sameZone(before: string, a: Field, after: string, b: Field, position: number): [Range, Range] {
+function sameZone(before: string, a: Field, after: string, b: Field, position: number, side?: Side): [Range, Range] {
   const [valueA, valueB] = [valueOf(before, a), valueOf(after, b)];
   const isSingle = valueA !== null && valueB !== null;
-  const cutsOf = ({ start }: Field, value: Range | null) =>
-    isSingle && value ? [value.from, value.to] : start === undefined ? [] : [start];
+  const cutsOf = ({ start, end = start }: Field, value: Range | null) => {
+    if (isSingle && value) return [value.from, value.to];
+    return start === undefined || end === undefined ? [] : [start, end];
+  };
   const [cutsA, cutsB] = [cutsOf(a, valueA), cutsOf(b, valueB)];
   if (cutsA.length !== cutsB.length) return [a, b];
-  // Both ends of the value belong to it.
-  const zone = cutsA.filter((cut, i) => (i === 0 ? cut <= position : cut < position)).length;
+  // A cursor at an end of the value belongs to it, and an end of a selection to the selected text.
+  const isBehind = (cut: number, i: number) => cut < position || (cut === position && (side ? side === "start" : i === 0));
+  const zone = cutsA.filter(isBehind).length;
   const zoneOf = ({ from, to }: Field, cuts: number[]) => ({ from: cuts[zone - 1] ?? from, to: cuts[zone] ?? to });
   return [zoneOf(a, cutsA), zoneOf(b, cutsB)];
 }
@@ -264,6 +274,9 @@ function partAt<T extends Part>(parts: T[], position: number, isEnd: boolean): T
 /** How often a text occurs in another one. */
 const countOf = (part: string, text: string) => text.split(part).length - 1;
 
+/** Which end of a selection a position is. */
+type Side = "start" | "end";
+
 interface Found {
   position: number;
   isSameField: boolean;
@@ -292,7 +305,7 @@ function positionFinder(before: string, after: string) {
     return { position: partB.from + position - partA.from, isSameField: true, texts: [partA.name, partB.name], whole: [partA, partB] };
   };
 
-  return (position: number, side?: "start" | "end"): Found | null => {
+  return (position: number, side?: Side): Found | null => {
     const isEnd = side === "end";
     const inLine = inSameText(linesA, linesB, position, isEnd);
     if (inLine) return inLine;
@@ -306,7 +319,7 @@ function positionFinder(before: string, after: string) {
     const fieldB = fieldA && samePart(entryA.fields, entryB.fields, fieldA);
     let [a, b]: [Range, Range] = fieldA?.name === "}" ? [entryA, entryB] : [withoutRest(entryA), withoutRest(entryB)];
     if (fieldA && fieldB) {
-      [a, b] = sameZone(before, fieldA, after, fieldB, position);
+      [a, b] = sameZone(before, fieldA, after, fieldB, position, side);
     }
     const whole: [Range, Range] = [a, b];
     if (fieldB) {

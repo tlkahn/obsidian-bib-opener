@@ -1,5 +1,5 @@
 import { moveLineDown, moveLineUp } from "@codemirror/commands";
-import { EditorSelection, EditorState, type ChangeSet, type Extension, type Text } from "@codemirror/state";
+import { EditorSelection, EditorState, type ChangeSet, type Extension, type SelectionRange, type Text } from "@codemirror/state";
 import { keymap, type Command } from "@codemirror/view";
 
 /**
@@ -27,7 +27,9 @@ function unlessAtEdge(command: Command, edge: (state: EditorState) => number): C
   return (view) => {
     const { doc, selection } = view.state;
     const line = edge(view.state);
-    const blocked = selection.ranges.some(({ from, to }) => doc.lineAt(from).number <= line && line <= doc.lineAt(to).number);
+    // The line break at the end of a range belongs to the line above, as in the commands.
+    const lastLine = ({ from, to }: SelectionRange) => doc.lineAt(from < to && doc.lineAt(to).from === to ? to - 1 : to).number;
+    const blocked = selection.ranges.some((range) => doc.lineAt(range.from).number <= line && line <= lastLine(range));
     return selection.ranges.length > 1 && blocked ? true : command(view);
   };
 }

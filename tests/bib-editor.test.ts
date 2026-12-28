@@ -301,6 +301,32 @@ describe("selection", () => {
     expect(main.head).toBeLessThanOrEqual(to);
   });
 
+  it.each([
+    ["@book{a,month=jan # {--} # feb, % mar\n year=2024}", "mar", "@book{a,month=jan # {--} # mar, % feb\n year=2024}", 31, 37],
+    ["@book{a,month=jan # {--} # feb % mar\n}", "mar", "@book{a,month=jan # {--} # mar % feb\n}", 30, 36],
+  ])("does not move from a comment into a joined value: %j", (before, selected, after, from, to) => {
+    editor.load(before);
+    const anchor = before.indexOf(selected);
+    editor.view.dispatch({ selection: { anchor, head: anchor + selected.length } });
+    editor.update(after);
+    const { main } = editor.view.state.selection;
+    expect(main.empty).toBe(true);
+    expect(main.head).toBeGreaterThanOrEqual(from);
+    expect(main.head).toBeLessThanOrEqual(to);
+  });
+
+  it("keeps a selection that ends or starts where the value does", () => {
+    const [before, after] = ["@book{a,year=2024 , x=1}", "@book{a,year={2024} , x=1}"];
+    editor.load(before);
+    editor.view.dispatch({ selection: { anchor: 8, head: 13 } });
+    editor.update(after);
+    expect([editor.view.state.selection.main.from, editor.view.state.selection.main.to]).toEqual([8, 13]);
+    editor.load(before);
+    editor.view.dispatch({ selection: { anchor: 17, head: 20 } });
+    editor.update(after);
+    expect([editor.view.state.selection.main.from, editor.view.state.selection.main.to]).toEqual([19, 22]);
+  });
+
   it("stays below the last entry when the entry gets a field", () => {
     editor.load("@book{a,title={Old}}\n");
     editor.view.dispatch({ selection: { anchor: 21 } });
@@ -361,6 +387,13 @@ describe("selection", () => {
     editor.update("title={\u{20001}xyz}");
     editor.view.dispatch(editor.view.state.replaceSelection("X"));
     expect(editor.getText()).toContain("\u{20001}");
+  });
+
+  it("moves several lines down if the last line only touches the selection", () => {
+    editor.load("% a\nx\n% b\ny");
+    editor.view.dispatch({ selection: EditorSelection.create([EditorSelection.range(0, 4), EditorSelection.range(6, 10)]) });
+    runScopeHandlers(editor.view, new KeyboardEvent("keydown", { key: "ArrowDown", altKey: true }), "editor");
+    expect(editor.getText()).toBe("x\n% a\ny\n% b");
   });
 
   it.each([
