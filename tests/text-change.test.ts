@@ -132,6 +132,14 @@ describe("followField", () => {
     );
   });
 
+  it("does not depend on the layout", () => {
+    const [flat, wide] = ["@book{a,title={O|ld},year={1}}", "@book{a,\n  title = {O|ld},\n  year  = {1}\n}"];
+    expect(follow(flat, wide.replace("|", ""))).toBe(wide);
+    expect(follow(wide, flat.replace("|", ""))).toBe(flat);
+    expect(follow(flat, "@book{a,\n  year = {2},\n  title = {Old name}\n}")).toBe("@book{a,\n  year = {2},\n  title = {O|ld name}\n}");
+    expect(follow("@book{a|b,\n x=1}", "@book{ab, x=1, y=2}")).toBe("@book{a|b, x=1, y=2}");
+  });
+
   it("knows entry types and names with accents", () => {
     expect(follow("@thèse{a,\n année=1|}\n@thèse{b}", "@thèse{b}\n@thèse{a,\n x=1,\n année=1}")).toBe("@thèse{b}\n@thèse{a,\n x=1,\n année=1|}");
   });
