@@ -2,7 +2,7 @@ import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { bracketMatching, foldGutter, foldKeymap } from "@codemirror/language";
 import { highlightSelectionMatches, openSearchPanel, searchKeymap } from "@codemirror/search";
-import { Annotation, Compartment, EditorSelection, EditorState } from "@codemirror/state";
+import { Annotation, Compartment, EditorSelection, EditorState, type ChangeSet } from "@codemirror/state";
 import { drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
 import { bibtexColors } from "./bibtex-colors";
 import { bibtexFolding } from "./bibtex-folding";
@@ -10,11 +10,31 @@ import { bibtexLanguage } from "./bibtex-language";
 import { lineBreaks, readLineBreaks, setLineBreaks, writeLineBreaks } from "./line-breaks";
 import { literalSearch } from "./literal-search";
 import { mapSelection, safeSelection } from "./safe-selection";
-import { lineChanges } from "./text-change";
+import { followField, lineChanges } from "./text-change";
 import { obsidianTheme } from "./theme";
 
 /** Marks changes that come from the file and not from the user. */
 const fromFile = Annotation.define<boolean>();
+
+/**
+ * Where to continue after the file has changed. Only the main selection stays, because further cursors
+ * could end up in other entries, where the user does not expect to type.
+ */
+function selectionAfterUpdate({ doc, selection: { main } }: EditorState, changes: ChangeSet, text: string): EditorSelection {
+  const before = doc.toString();
+  const head = followField(before, text, main.head);
+  const anchor = main.empty ? head : followField(before, text, main.anchor);
+  if (head !== null && anchor !== null) {
+    const isSame = text.slice(Math.min(anchor, head), Math.max(anchor, head)) === before.slice(main.from, main.to);
+    if (isSame && anchor <= head === main.anchor <= main.head) return EditorSelection.single(anchor, head);
+  }
+  if (head !== null) return EditorSelection.single(head);
+  // A selection with changes in it could grow over new entries.
+  let isChanged = false;
+  changes.iterChangedRanges((from, to) => (isChanged ||= from < main.to && to > main.from));
+  const range = isChanged ? EditorSelection.cursor(main.head) : main;
+  return mapSelection(EditorSelection.create([range]), changes);
+}
 
 /** The CodeMirror side of the view. It knows nothing about Obsidian. */
 export class BibEditor {
@@ -49,15 +69,9 @@ export class BibEditor {
     const { doc } = state;
     const changes = state.changes(lineChanges(doc.toString(), text));
     this.staleDrag = true;
-    // Further cursors could end up in other entries, where the user does not expect to type. A selection
-    // could grow over new entries.
-    const { main } = state.selection;
-    let isChanged = false;
-    changes.iterChangedRanges((from, to) => (isChanged ||= from < main.to && to > main.from));
-    const range = isChanged ? EditorSelection.cursor(main.head) : main;
     this.view.dispatch({
       changes,
-      selection: mapSelection(EditorSelection.create([range]), changes),
+      selection: selectionAfterUpdate(state, changes, text),
       effects: [setLineBreaks.of(breaks), this.history.reconfigure([])],
       annotations: fromFile.of(true),
     });

@@ -1,4 +1,4 @@
-import { cursorLineEnd, deleteCharBackward, isolateHistory, redo, undo } from "@codemirror/commands";
+import { cursorLineEnd, deleteCharBackward, deleteCharForward, isolateHistory, redo, undo } from "@codemirror/commands";
 import { foldAll, foldCode, foldedRanges, foldEffect } from "@codemirror/language";
 import { selectNextOccurrence } from "@codemirror/search";
 import { EditorSelection } from "@codemirror/state";
@@ -234,25 +234,102 @@ describe("brackets and folding", () => {
       expect(folds()).toBe(0);
     });
 
-    it("cut without a selection first opens the fold", () => {
-      const cut = () => {
-        const event = new Event("cut", { bubbles: true, cancelable: true });
-        const clipboardData = { clearData: vi.fn(), setData: vi.fn() };
-        editor.view.contentDOM.dispatchEvent(Object.assign(event, { clipboardData }));
-        return clipboardData.setData;
-      };
+    /** Fires a clipboard event and returns what was copied. */
+    function clipboard(type: "cut" | "copy" | "paste", pasted = "") {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      const clipboardData = { clearData: vi.fn(), setData: vi.fn<(type: string, data: string) => void>(), getData: () => pasted };
+      editor.view.contentDOM.dispatchEvent(Object.assign(event, { clipboardData }));
+      return clipboardData.setData.mock.calls[0]?.[1];
+    }
+
+    it("cut and copy without a selection first open the fold", () => {
       editor.load(text);
       foldAll(editor.view);
-      expect(cut()).not.toHaveBeenCalled();
-      expect(editor.getText()).toBe(text);
+      expect(clipboard("copy")).toBeUndefined();
       expect(folds()).toBe(1);
-      expect(cut()).toHaveBeenCalled();
+      expect(clipboard("copy")).toBe("@misc{a,");
+      foldAll(editor.view);
+      expect(clipboard("cut")).toBeUndefined();
+      expect(editor.getText()).toBe(text);
+      expect(clipboard("cut")).toBe("@misc{a,");
       expect(editor.getText()).toBe(text.slice(9));
       foldAll(editor.view);
       const all = editor.getText();
       editor.view.dispatch({ selection: { anchor: 0, head: all.length } });
-      cut();
+      expect(clipboard("cut")).toBe(all);
       expect(editor.getText()).toBe("");
+    });
+
+    describe("an edit of hidden text only opens the fold", () => {
+      const short = "@misc{a,\n title={Alpha},\n year=2024}\n% note\n";
+      const behindFold = short.indexOf("}\n%");
+      const first = (change: () => unknown) => {
+        change();
+        expect(editor.getText()).toBe(short);
+        expect(folds()).toBe(0);
+      };
+      beforeEach(() => {
+        editor.load(short);
+        foldAll(editor.view);
+        editor.view.dispatch({ selection: { anchor: behindFold } });
+        expect(folds()).toBe(1);
+      });
+
+      it("Backspace behind it", () => {
+        first(() => deleteCharBackward(editor.view));
+        deleteCharBackward(editor.view);
+        expect(editor.getText()).toContain("year=202}");
+      });
+
+      it("Delete before it", () => {
+        editor.view.dispatch({ selection: { anchor: 8 } });
+        first(() => deleteCharForward(editor.view));
+      });
+
+      it("pasting a copied line", () => {
+        editor.view.dispatch({ selection: { anchor: short.length - 2 } });
+        const line = clipboard("copy");
+        expect(line).toBe("% note");
+        editor.view.dispatch({ selection: { anchor: behindFold } });
+        first(() => clipboard("paste", line));
+      });
+    });
+
+    it("typing beside a fold, deleting all of it, replacing and undo still work", () => {
+      const short = "@misc{a,\n year=2024}\n";
+      const fold = () => {
+        foldAll(editor.view);
+        expect(folds()).toBe(1);
+      };
+      editor.load(short);
+      fold();
+      editor.view.dispatch({ changes: { from: short.length - 2, insert: "x" }, userEvent: "input.type" });
+      expect(editor.getText()).toBe("@misc{a,\n year=2024x}\n");
+      fold();
+      undo(editor.view);
+      expect(editor.getText()).toBe(short);
+      fold();
+      editor.view.dispatch({ changes: { from: 15, to: 19, insert: "2025" }, userEvent: "input.replace.all" });
+      expect(editor.getText()).toBe("@misc{a,\n year=2025}\n");
+      fold();
+      editor.view.dispatch({ selection: { anchor: 0, head: short.length - 1 } });
+      deleteCharBackward(editor.view);
+      expect(editor.getText()).toBe("\n");
+    });
+
+    it("opens a fold whose first line has become part of a comment", () => {
+      const before = "%comment{\n@comment(\n}\n@misc{active, year=2024}\n% )\n";
+      for (const change of [
+        () => editor.view.dispatch({ changes: { from: 0, to: 1, insert: "@" } }),
+        () => editor.update(`@${before.slice(1)}`),
+      ]) {
+        editor.load(before);
+        editor.view.dispatch({ selection: { anchor: 10 } });
+        foldCode(editor.view);
+        expect(folds()).toBe(1);
+        change();
+        expect(folds()).toBe(0);
+      }
     });
 
     it("opening folds stays fast with hundreds of cursors", () => {
@@ -424,6 +501,20 @@ describe("selection", () => {
     expect(editor.view.state.sliceDoc(from, to)).toBe("title={Old}");
   });
 
+  it("follows its entry when entries change places", () => {
+    const [a, b] = ["@book{a,title={Old}}\n", "@book{b,title={Other}}\n"];
+    editor.load(a + b);
+    editor.view.dispatch({ selection: { anchor: 16 } });
+    editor.update(b + a);
+    editor.view.dispatch(editor.view.state.replaceSelection("X"));
+    expect(editor.getText()).toBe(`${b}@book{a,title={OXld}}\n`);
+
+    editor.load(a + b);
+    editor.view.dispatch({ selection: { anchor: 18, head: 15 } });
+    editor.update(b + a);
+    expect(editor.view.state.selection.main).toMatchObject({ anchor: b.length + 18, head: b.length + 15 });
+  });
+
   it("stays in its entry after a very large addition", () => {
     const text = "@book{a,\ntitle={Old}\n}\n";
     editor.load(text);
@@ -513,6 +604,17 @@ describe("drag and drop", () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(editor.getText()).toBe("title={ABC}");
   });
+});
+
+it("changes many lines of a file with mixed line endings quickly", () => {
+  const entry = (i: number) => `@book{a${i},\r\n title = {Data},\r\n author = {Smith},\r\n year = {2026}\n}\n`;
+  const text = Array.from({ length: 6000 }, (_, i) => entry(i)).join("");
+  editor.load(text);
+  const changes = [...editor.view.state.doc.toString().matchAll(/ = /g)].map(({ index }) => ({ from: index, to: index + 3, insert: "=" }));
+  const start = performance.now();
+  editor.view.dispatch({ changes });
+  expect(performance.now() - start).toBeLessThan(500);
+  expect(editor.getText()).toBe(text.replaceAll(" = ", "="));
 });
 
 describe("search panel", () => {
