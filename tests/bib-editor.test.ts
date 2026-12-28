@@ -424,6 +424,20 @@ describe("selection", () => {
     expect(editor.view.state.sliceDoc(from, to)).toBe("title={Old}");
   });
 
+  it("follows its entry when entries change places", () => {
+    const [a, b] = ["@book{a,title={Old}}\n", "@book{b,title={Other}}\n"];
+    editor.load(a + b);
+    editor.view.dispatch({ selection: { anchor: 16 } });
+    editor.update(b + a);
+    editor.view.dispatch(editor.view.state.replaceSelection("X"));
+    expect(editor.getText()).toBe(`${b}@book{a,title={OXld}}\n`);
+
+    editor.load(a + b);
+    editor.view.dispatch({ selection: { anchor: 18, head: 15 } });
+    editor.update(b + a);
+    expect(editor.view.state.selection.main).toMatchObject({ anchor: b.length + 18, head: b.length + 15 });
+  });
+
   it("stays in its entry after a very large addition", () => {
     const text = "@book{a,\ntitle={Old}\n}\n";
     editor.load(text);
@@ -513,6 +527,17 @@ describe("drag and drop", () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(editor.getText()).toBe("title={ABC}");
   });
+});
+
+it("changes many lines of a file with mixed line endings quickly", () => {
+  const entry = (i: number) => `@book{a${i},\r\n title = {Data},\r\n author = {Smith},\r\n year = {2026}\n}\n`;
+  const text = Array.from({ length: 6000 }, (_, i) => entry(i)).join("");
+  editor.load(text);
+  const changes = [...editor.view.state.doc.toString().matchAll(/ = /g)].map(({ index }) => ({ from: index, to: index + 3, insert: "=" }));
+  const start = performance.now();
+  editor.view.dispatch({ changes });
+  expect(performance.now() - start).toBeLessThan(500);
+  expect(editor.getText()).toBe(text.replaceAll(" = ", "="));
 });
 
 describe("search panel", () => {

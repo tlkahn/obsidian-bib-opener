@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { lineChanges, minimalChange } from "../src/editor/text-change";
+import { followField, lineChanges, minimalChange } from "../src/editor/text-change";
 
 describe("minimalChange", () => {
   it("returns null for equal texts", () => {
@@ -75,6 +75,12 @@ describe("lineChanges", () => {
     ]);
   });
 
+  it("adds and removes a field between words, even if its name starts like the next one", () => {
+    const [short, long] = ["@book{a,title={Old}}", "@book{a,titleaddon={Extra},title={Old}}"];
+    expect(lineChanges(short, long)).toEqual([{ from: 8, to: 8, insert: "titleaddon={Extra}," }]);
+    expect(lineChanges(long, short)).toEqual([{ from: 8, to: 27, insert: "" }]);
+  });
+
   it("returns no change for equal texts", () => {
     expect(lineChanges("a\nb", "a\nb")).toEqual([]);
   });
@@ -107,5 +113,41 @@ describe("lineChanges", () => {
     const start = performance.now();
     expect(lineChanges(before, after)).toHaveLength(2);
     expect(performance.now() - start).toBeLessThan(1000);
+  });
+});
+
+describe("followField", () => {
+  const follow = (before: string, after: string) => {
+    const position = before.indexOf("|");
+    const found = followField(before.replace("|", ""), after, position);
+    return found === null ? null : `${after.slice(0, found)}|${after.slice(found)}`;
+  };
+
+  it("finds the field again when entries change places", () => {
+    expect(follow("@book{a,title={O|ld}}\n@book{b,title={Other}}\n", "@book{b,title={Other}}\n@book{a,title={Old}}\n")).toBe(
+      "@book{b,title={Other}}\n@book{a,title={O|ld}}\n",
+    );
+    expect(follow("@book{a,\n year=20|20\n}\n@book{b,\n year=2020\n}\n", "@book{b,\n year=2020\n}\n@book{a,\n note=x,\n year=2020\n}\n")).toBe(
+      "@book{b,\n year=2020\n}\n@book{a,\n note=x,\n year=20|20\n}\n",
+    );
+  });
+
+  it("knows entry types and names with accents", () => {
+    expect(follow("@thèse{a,\n année=1|}\n@thèse{b}", "@thèse{b}\n@thèse{a,\n x=1,\n année=1}")).toBe("@thèse{b}\n@thèse{a,\n x=1,\n année=1|}");
+  });
+
+  it("finds it when the field itself changed", () => {
+    expect(follow("@book{a,\n title={Old| name}\n}", "@book{z}\n@book{a,\n title = {Old new name}\n}")).toBe(
+      "@book{z}\n@book{a,\n title = {Old| new name}\n}",
+    );
+  });
+
+  it.each([
+    ["the key occurs twice", "@book{a,\n x=|1}\n@book{a,\n x=2}", "@book{a,\n x=1}\n@book{a,\n x=2}"],
+    ["the entry is gone", "@book{a,\n x=|1}", "@book{b,\n x=1}"],
+    ["the field is gone", "@book{a,\n x=|1}", "@book{a,\n y=1}"],
+    ["there is no entry above", "some| text\n@book{a}", "some text\n@book{a}"],
+  ])("gives up if %s", (_name, before, after) => {
+    expect(follow(before, after)).toBeNull();
   });
 });
