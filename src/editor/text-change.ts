@@ -96,14 +96,17 @@ interface Entry extends Part {
   key: string;
   /** The start of the entry has no name. The text behind its closing bracket is called "}". */
   fields: Field[];
+  /** Comments between and behind the fields, named by their text. */
+  comments: Part[];
 }
 
 /**
  * The start of an entry with its key, a comment, a word that can be the name of a field, or a character that
- * opens or closes. Comments are possible before the key too.
+ * opens or closes. Comments are possible before the bracket
+ * and before the key too.
  */
 const TOKEN =
-  /@([\p{L}\p{M}\p{N}_-]+)\s*([{(])(?:\s|%[^\n]*\n)*((?!["%])[^\s,{}=]*)|%[^\n]*|[\p{L}\p{M}\p{N}_-]+\s*(=)?|[{}()"#]/gu;
+  /(@([\p{L}\p{M}\p{N}_-]+)(?:\s|%[^\n]*\n)*)([{(])(?:\s|%[^\n]*\n)*((?!["%])[^\s,{}=]*)|%[^\n]*|[\p{L}\p{M}\p{N}_-]+\s*(=)?|[{}()"#]/gu;
 
 /** The entries of a text, named by type and key, with their fields. The text above them is an entry without a name. */
 function readEntries(text: string): Entry[] {
@@ -117,7 +120,7 @@ function readEntries(text: string): Entry[] {
     endLast(entries, from);
     field.to = from;
     field = { name: "", from, to: text.length };
-    entries.push({ name: `${type}{${key}`, key, from, to: text.length, fields: [field] });
+    entries.push({ name: `${type}{${key}`, key, from, to: text.length, fields: [field], comments: [] });
   };
   const startField = (name: string, from: number, endOfLast = from) => {
     field.to = endOfLast;
@@ -132,7 +135,7 @@ function readEntries(text: string): Entry[] {
   let isQuoted = false;
   const tokens = new RegExp(TOKEN);
   for (let match = tokens.exec(text); match; match = tokens.exec(text)) {
-    const [found, type, open, word = "", equals] = match;
+    const [found, beforeBracket = "", type, open, word = "", equals] = match;
     const { index } = match;
     if (type) {
       const lineStart = startOfLine(text, index);
@@ -147,11 +150,12 @@ function readEntries(text: string): Entry[] {
         continue;
       }
       [isComment, close] = [isCommentBlock, closing];
-      tokens.lastIndex = isComment ? index + found.indexOf(open!) + 1 : keyEnd;
+      tokens.lastIndex = isComment ? index + beforeBracket.length + 1 : keyEnd;
       startEntry(type.toLowerCase(), key, lineStart ?? index);
       [depth, isQuoted] = [0, false];
     } else if (found.startsWith("%")) {
       if (depth > 0 || isQuoted || isComment) tokens.lastIndex = index + 1;
+      else if (close) entries[entries.length - 1]?.comments.push({ name: found, from: index, to: index + found.length });
     } else if (!close) continue;
     else if (found === "{") {
       if (depth === 0 && !isQuoted) field.value ??= { from: index + 1 };
@@ -226,23 +230,45 @@ function partAt<T extends Part>(parts: T[], position: number, isEnd: boolean): T
   return parts.find(isIn) ?? parts.find(({ from, to }) => from <= position && position <= to);
 }
 
+/** How often a text occurs in another one. */
+const countOf = (part: string, text: string) => text.split(part).length - 1;
+
+interface Found {
+  position: number;
+  isSameField: boolean;
+  /** The old and the new text that the position was found in. */
+  texts: [string, string];
+}
+
 /**
  * Finds positions again by the key of their entry and the name of their field, wherever they are now and
  * however they are laid out. If only the field is missing, the position is a guess, but in the same entry.
  * The result is null if the entry is missing. Text added at the position goes behind it, except for the
  * start of a selection.
  */
-export function fieldFinder(before: string, after: string) {
+function positionFinder(before: string, after: string) {
   const [entriesA, entriesB] = [readEntries(before), readEntries(after)];
   const [linesA, linesB] = [linesBetween(before, entriesA), linesBetween(after, entriesB)];
-  return (position: number, side?: "start" | "end"): { position: number; isSameField: boolean } | null => {
-    const lineA = partAt(linesA, position, side === "end");
-    const lineB = lineA && samePart(linesA, linesB, lineA);
-    if (lineB) return { position: lineB.from + position - lineA.from, isSameField: true };
-    const entryA = partAt(entriesA, position, side === "end");
+
+  /** Finds a comment by its text. */
+  const inSameText = (a: Part[], b: Part[], position: number, isEnd: boolean): Found | null => {
+    const partA = partAt(a, position, isEnd);
+    const partB = partA && samePart(a, b, partA);
+    if (!partB) return null;
+    return { position: partB.from + position - partA.from, isSameField: true, texts: [partA.name, partB.name] };
+  };
+
+  return (position: number, side?: "start" | "end"): Found | null => {
+    const isEnd = side === "end";
+    const inLine = inSameText(linesA, linesB, position, isEnd);
+    if (inLine) return inLine;
+    const entryA = partAt(entriesA, position, isEnd);
     const entryB = entryA && sameEntry(entriesA, entriesB, entryA);
     if (!entryB) return null;
-    const fieldA = partAt(entryA.fields, position, side === "end");
+    const inComment = inSameText(entryA.comments, entryB.comments, position, isEnd);
+    if (inComment) return inComment;
+
+    const fieldA = partAt(entryA.fields, position, isEnd);
     const fieldB = fieldA && samePart(entryA.fields, entryB.fields, fieldA);
     let [a, b]: [Range, Range] = fieldA?.name === "}" ? [entryA, entryB] : [withoutRest(entryA), withoutRest(entryB)];
     if (fieldA && fieldB) {
@@ -250,11 +276,36 @@ export function fieldFinder(before: string, after: string) {
       const [valueA, valueB] = [valueOf(before, fieldA), valueOf(after, fieldB)];
       const isInValue = valueA && valueB && valueA.from <= position && position <= valueA.to;
       [a, b] = isInValue ? [valueA, valueB] : [fieldA, fieldB];
+      const start = isInValue ? onlyPlaceOf(before.slice(a.from, a.to), after.slice(b.from, b.to)) : null;
+      if (start !== null) b = { from: b.from + start, to: b.from + start + a.to - a.from };
     }
-    const compare = fieldB ? wordChanges : lineChanges;
-    const changes = ChangeSet.of(compare(before.slice(a.from, a.to), after.slice(b.from, b.to)), a.to - a.from);
+    const texts: [string, string] = [before.slice(a.from, a.to), after.slice(b.from, b.to)];
+    const changes = ChangeSet.of(fieldB ? wordChanges(...texts) : lineChanges(...texts), a.to - a.from);
     const inPart = changes.mapPos(position - a.from, side === "start" ? 1 : -1);
-    return { position: b.from + inPart, isSameField: !!fieldB };
+    return { position: b.from + inPart, isSameField: !!fieldB, texts };
+  };
+}
+
+/** Where a value is in a longer one, if it is there exactly once and between words. */
+function onlyPlaceOf(value: string, longer: string): number | null {
+  const start = longer.indexOf(value);
+  if (!value || start < 0 || longer.includes(value, start + 1)) return null;
+  return isInWord(longer, start) || isInWord(longer, start + value.length) ? null : start;
+}
+
+/** Finds a cursor or a selection again. A selection is null if it is not certain where its text is now. */
+export function fieldFinder(before: string, after: string) {
+  const find = positionFinder(before, after);
+  return {
+    cursor: find,
+    selection: (from: number, to: number): Range | null => {
+      const [start, end] = [find(from, "start"), find(to, "end")];
+      if (!start?.isSameField || !end?.isSameField) return null;
+      const selected = before.slice(from, to);
+      if (after.slice(start.position, end.position) !== selected) return null;
+      const [old, now] = start.texts;
+      return countOf(selected, old) === countOf(selected, now) ? { from: start.position, to: end.position } : null;
+    },
   };
 }
 
@@ -270,20 +321,24 @@ function fieldChanges(a: string[], b: string[]): TextChange[] {
   return changesBetween(a, b, pairs, wordChanges, wordChanges);
 }
 
+const WORDS = /(?:(?![\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}])[\p{L}\p{N}])+|\s+|./gu;
+const IN_WORD = /^(?:(?![\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}])[\p{L}\p{N}]){2}$/u;
+
 /** Compares two texts word by word, so that the cursor stays in the part it was in. */
 function wordChanges(before: string, after: string): TextChange[] {
   // The common start and end stay as they are. Otherwise a word that got longer could be found further on.
   const change = minimalChange(before, after);
   if (!change) return [];
   if (change.from === change.to || !change.insert) return [betweenWords(before, after, change)];
-  const words = (text: string) => text.match(/[\p{L}\p{N}]+|\s+|./gu) ?? [];
+  const words = (text: string) => text.match(WORDS) ?? [];
   const a = words(before.slice(change.from, change.to));
   const b = words(change.insert);
   const changes = changesBetween(a, b, commonUnits(a, b) ?? [], singleChange, () => []);
   return changes.map((inner) => shifted(inner, change.from));
 }
 
-const isInWord = (text: string, position: number) => /^[\p{L}\p{N}]{2}$/u.test(text.slice(position - 1, position + 1));
+/** Whether a position splits a word. Chinese and Japanese have no spaces, so there each character is a word. */
+const isInWord = (text: string, position: number) => IN_WORD.test(text.slice(Math.max(position - 1, 0), position + 1));
 
 /**
  * "title" and "titleaddon=x,title" start and end with the same word, so the added text could be "addon=x,title"

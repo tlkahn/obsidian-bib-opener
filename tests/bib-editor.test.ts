@@ -258,6 +258,19 @@ describe("selection", () => {
     }
   });
 
+  it.each([
+    ["@book{a,author={John Smith}}", "John", "@book{a,author={John Brown and John Smith}}", 31],
+    ["@book{a,title={中国文学史}}", "文学", "@book{a,title={新编中国文学史纲要}}", 19],
+    ["@book{a,author={John Smith}}", "John", "@book{a,author={John Brown and Smith, John}}", null],
+  ])("keeps a selection only if it is clear which text it was: %s %s", (before, selected, after, expected) => {
+    editor.load(before);
+    const anchor = before.indexOf(selected);
+    editor.view.dispatch({ selection: { anchor, head: anchor + selected.length } });
+    editor.update(after);
+    const { empty, from } = editor.view.state.selection.main;
+    expect(empty ? null : from).toBe(expected);
+  });
+
   it("stays below the last entry when the entry gets a field", () => {
     editor.load("@book{a,title={Old}}\n");
     editor.view.dispatch({ selection: { anchor: 21 } });

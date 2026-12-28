@@ -119,7 +119,7 @@ describe("lineChanges", () => {
 describe("fieldFinder", () => {
   const follow = (before: string, after: string) => {
     const position = before.indexOf("|");
-    const found = fieldFinder(before.replace("|", ""), after)(position);
+    const found = fieldFinder(before.replace("|", ""), after).cursor(position);
     return found?.isSameField ? `${after.slice(0, found.position)}|${after.slice(found.position)}` : null;
   };
 
@@ -172,7 +172,7 @@ describe("fieldFinder", () => {
 
   it("stays in the value when all of it is new", () => {
     const after = '@book{a,\n  year = ","\n}\n';
-    const found = fieldFinder('@book{a,year = "{\\"} title = 100 year=2024"}\n', after)(26);
+    const found = fieldFinder('@book{a,year = "{\\"} title = 100 year=2024"}\n', after).cursor(26);
     const value = after.indexOf('","') + 1;
     expect([value, value + 1]).toContain(found?.position);
   });
@@ -213,6 +213,24 @@ describe("fieldFinder", () => {
     expect(follow("@book{a,x={1\n@book{b,y=|1}", "@book{c}\n@book{a,x={1\n@book{b,y=1}")).toBe("@book{c}\n@book{a,x={1\n@book{b,y=|1}");
   });
 
+  it("knows an entry with a comment in front of its bracket", () => {
+    const [a, b] = ["@book % {sources\n{a,\n year={20|24}\n}\n", "@book % {sources\n{b,\n year={2024}\n}\n"];
+    expect(follow(a + b, b + a.replace("|", ""))).toBe(b + a);
+  });
+
+  it("stays in a comment inside an entry", () => {
+    const entry = (key: string, field = "") => `@book{${key},\n title={A},\n${field} % year={2024}\n year={2025}\n}\n`;
+    const [before, after] = [entry("a") + entry("b"), entry("b") + entry("a", " author={Dan},\n")];
+    const place = after.lastIndexOf("2024");
+    expect(follow(before.replace("2024", "|2024"), after)).toBe(`${after.slice(0, place)}|${after.slice(place)}`);
+  });
+
+  it("follows the whole old value if it is still there once", () => {
+    expect(follow("@book{a,x={Jo|hn Smith}}", "@book{a,x={John Brown and John Smith}}")).toBe("@book{a,x={John Brown and Jo|hn Smith}}");
+    expect(follow("@book{a,x={中国|文学史}}", "@book{a,x={新编中国文学史纲要}}")).toBe("@book{a,x={新编中国|文学史纲要}}");
+    expect(follow("@book{a,x={中国|文学史}}", "@book{a,x={新编中国现代文学史}}")).toBe("@book{a,x={新编中国|现代文学史}}");
+  });
+
   it("stays in a comment between entries", () => {
     const [a, b, c] = ["@book{a,x={A}}\n", "@book{b,x={B}}\n", "@book{c,x={C}}\n"];
     expect(follow(`${a}% work| on b\n${b}`, `${a}${c}% work on b\n${b}`)).toBe(`${a}${c}% work| on b\n${b}`);
@@ -232,14 +250,14 @@ describe("fieldFinder", () => {
 
   it("stays in the entry if the field is gone", () => {
     const [before, after] = ["@book{a,\n year={2024}\n}\n", "@book{a,\n date={2024}\n}\n@book{b,\n year={2024}\n}\n"];
-    const found = fieldFinder(before, after)(before.indexOf("2024"));
+    const found = fieldFinder(before, after).cursor(before.indexOf("2024"));
     expect(found?.isSameField).toBe(false);
     expect(found?.position).toBeLessThan(after.indexOf("@book{b"));
   });
 
   it("does not go behind the entry if the field is gone", () => {
     const after = "@misc{a,date = {2025},year = {2023}}\n% @book{b,\n%  n = {1}\n% }\n";
-    const found = fieldFinder("@misc{a,\n  title = 2025,\n  year = 2023\n}\n", after)(20);
+    const found = fieldFinder("@misc{a,\n  title = 2025,\n  year = 2023\n}\n", after).cursor(20);
     expect(found?.position).toBeLessThanOrEqual(after.indexOf("}\n%"));
   });
 
