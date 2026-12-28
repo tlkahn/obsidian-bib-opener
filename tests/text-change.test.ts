@@ -261,6 +261,11 @@ describe("fieldFinder", () => {
     expect(follow("@book{a,x.é:1=|5,y.é:1=5}", "@book{a,y.é:1=5,x.é:1=5}")).toBe("@book{a,y.é:1=5,x.é:1=|5}");
   });
 
+  it("follows the new value if it is a part of the old one", () => {
+    expect(follow("@book{a,x={Smith, John and Smith, |Jane}}", "@book{a,x={Smith, Jane}}")).toBe("@book{a,x={Smith, |Jane}}");
+    expect(follow("@book{a,x={Smith, John and Sm|ith, Jane}}", "@book{a,x={Smith, Jane}}")).toBe("@book{a,x={Sm|ith, Jane}}");
+  });
+
   it("stays in a comment between entries", () => {
     const [a, b, c] = ["@book{a,x={A}}\n", "@book{b,x={B}}\n", "@book{c,x={C}}\n"];
     expect(follow(`${a}% work| on b\n${b}`, `${a}${c}% work on b\n${b}`)).toBe(`${a}${c}% work| on b\n${b}`);

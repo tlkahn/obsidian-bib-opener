@@ -252,6 +252,8 @@ interface Found {
   isSameField: boolean;
   /** The old and the new text that the position was found in. */
   texts: [string, string];
+  /** The whole old and new value, or field. */
+  whole: [Range, Range];
 }
 
 /**
@@ -270,7 +272,7 @@ function positionFinder(before: string, after: string) {
     const partB = partA && samePart(a, b, partA);
     // The end of a selection right in front of a comment belongs to the text above it.
     if (!partB || (isEnd && position === partA.from)) return null;
-    return { position: partB.from + position - partA.from, isSameField: true, texts: [partA.name, partB.name] };
+    return { position: partB.from + position - partA.from, isSameField: true, texts: [partA.name, partB.name], whole: [partA, partB] };
   };
 
   return (position: number, side?: "start" | "end"): Found | null => {
@@ -291,21 +293,28 @@ function positionFinder(before: string, after: string) {
       const [valueA, valueB] = [valueOf(before, fieldA), valueOf(after, fieldB)];
       const isInValue = valueA && valueB && valueA.from <= position && position <= valueA.to;
       [a, b] = isInValue ? [valueA, valueB] : [fieldA, fieldB];
-      const start = isInValue ? onlyPlaceOf(before.slice(a.from, a.to), after.slice(b.from, b.to)) : null;
-      if (start !== null) b = { from: b.from + start, to: b.from + start + a.to - a.from };
+    }
+    const whole: [Range, Range] = [a, b];
+    if (fieldB) {
+      // If one value is a part of the other one, only that part counts.
+      const [oldPart, newPart] = [partOf(before, a, after, b), partOf(after, b, before, a)];
+      if (newPart) b = newPart;
+      else if (oldPart && oldPart.from <= position && position <= oldPart.to) a = oldPart;
     }
     const texts: [string, string] = [before.slice(a.from, a.to), after.slice(b.from, b.to)];
     const changes = ChangeSet.of(fieldB ? wordChanges(...texts) : lineChanges(...texts), a.to - a.from);
     const inPart = changes.mapPos(position - a.from, side === "start" ? 1 : -1);
-    return { position: b.from + inPart, isSameField: !!fieldB, texts };
+    return { position: b.from + inPart, isSameField: !!fieldB, texts, whole };
   };
 }
 
-/** Where a value is in a longer one, if it is there exactly once and between words. */
-function onlyPlaceOf(value: string, longer: string): number | null {
+/** Where the text of a range is in another range, if it is there exactly once and between words. */
+function partOf(text: string, range: Range, searched: string, part: Range): Range | null {
+  const [longer, value] = [text.slice(range.from, range.to), searched.slice(part.from, part.to)];
   const start = longer.indexOf(value);
   if (!value || start < 0 || longer.includes(value, start + 1)) return null;
-  return isInWord(longer, start) || isInWord(longer, start + value.length) ? null : start;
+  if (isInWord(longer, start) || isInWord(longer, start + value.length)) return null;
+  return { from: range.from + start, to: range.from + start + value.length };
 }
 
 /** Finds a cursor or a selection again. A selection is null if it is not certain where its text is now. */
@@ -317,7 +326,15 @@ export function fieldFinder(before: string, after: string) {
       const [start, end] = [find(from, "start"), find(to, "end")];
       if (!start?.isSameField || !end?.isSameField) return null;
       const selected = before.slice(from, to);
+      const [a, b] = start.whole;
+      if (a.from === end.whole[0].from && partOf(before, a, before, { from, to })) {
+        const only = partOf(after, b, before, { from, to });
+        if (only) return only;
+      }
       if (after.slice(start.position, end.position) !== selected) return null;
+      // "Ann" is not the start of "Anna".
+      const isSplit = isInWord(after, start.position) !== isInWord(before, from) || isInWord(after, end.position) !== isInWord(before, to);
+      if (isSplit) return null;
       const [old, now] = start.texts;
       // The same first name twice, for example. Only in the same value it is clear which one it was.
       const isClear = old === now || (countOf(selected, old) <= 1 && countOf(selected, now) <= 1);

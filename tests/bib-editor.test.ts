@@ -262,6 +262,9 @@ describe("selection", () => {
     ["@book{a,author={John Smith}}", "John", "@book{a,author={John Brown and John Smith}}", 31],
     ["@book{a,title={中国文学史}}", "文学", "@book{a,title={新编中国文学史纲要}}", 19],
     ["@book{a,author={John Smith}}", "John", "@book{a,author={John Brown and Smith, John}}", null],
+    ["@book{a,author={Smith, John and Smith, Jane}}", "Smith, Jane", "@book{a,author={Smith, Jane}}", 16],
+    ["@book{a,author={Smith, John and Smith, Jane}}", "Smith, Jane", "@book{a,author={Smith, Jane and Smith, John}}", 16],
+    ["@book{a,author={Ann and Bob}}", "Ann", "@book{a,author={Anna and Bob}}", null],
     ["@book{a,author={John Smith and John Brown}}", "John", "@book{a,author={John Brown and John Smith}}", null],
     ["@book{a,author={John Smith and John Brown}}", "John", "@book{a,year=1,author={John Smith and John Brown}}", 23],
   ])("keeps a selection only if it is clear which text it was: %s %s", (before, selected, after, expected) => {
@@ -442,6 +445,23 @@ describe("search panel", () => {
     fill("replace", "\\textit{Bar}");
     field("replaceAll").click();
     expect(editor.getText()).toBe("title={\\textit{Bar} \\textit{Bar}}");
+  });
+
+  it("uses pasted text at once, without a key press in the field", () => {
+    const paste = (name: string, value: string) => {
+      field(name).value = value;
+      field(name).dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertFromPaste" }));
+    };
+    editor.load("title={Old}, note={Other}");
+    editor.view.dispatch({ selection: { anchor: 7, head: 10 } });
+    editor.openSearch();
+    paste("replace", "New");
+    const enter = { key: "Enter", keyCode: 13, bubbles: true }; // CodeMirror looks at the code.
+    field("replace").dispatchEvent(new KeyboardEvent("keydown", enter));
+    expect(editor.getText()).toBe("title={New}, note={Other}");
+    paste("search", "Other");
+    field("replaceAll").click();
+    expect(editor.getText()).toBe("title={New}, note={New}");
   });
 
   it("finds a selected LaTeX command", () => {
