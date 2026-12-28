@@ -20,13 +20,13 @@ export interface State {
   depth: number;
 }
 
-const ENTRY = /^@[\w-]+\s*[{(]/;
+const ENTRY = /^@[\p{L}\p{M}\p{N}_-]+\s*[{(]/u;
 
 /**
  * A line that starts a new entry even if the one above is still open. Wrapped values contain lines such as
  * "@smith (2020) shows". So with "(" or leading space, a key with "," or "=" has to follow.
  */
-export const NEXT_ENTRY = /^(?:@[\w-]+\s*(?:[{%]|$)|\s*@[\w-]+\s*[{(]\s*(?:[^\s,={}()"#%]+\s*(?:[,=]|$)|$))/;
+export const NEXT_ENTRY = /^(?:@[\p{L}\p{M}\p{N}_-]+\s*(?:[{%]|$)|\s*@[\p{L}\p{M}\p{N}_-]+\s*[{(]\s*(?:[^\s,={}()"#%]+\s*(?:[,=]|$)|$))/u;
 
 export const startState = (): State => ({ mode: "outside", type: "", close: "}", depth: 0 });
 
@@ -68,7 +68,7 @@ function outside(stream: StringStream, state: State): string {
     stream.skipToEnd();
     return "comment";
   }
-  if (stream.match(/^@comment(?![\w-])/i)) {
+  if (stream.match(/^@comment(?![\p{L}\p{M}\p{N}_-])/iu)) {
     // The bracket may follow on the next line. Any other text makes it a comment of one line.
     if (stream.match(/^\s*(?:[{(%]|$)/, false)) {
       state.type = "comment";
@@ -79,9 +79,8 @@ function outside(stream: StringStream, state: State): string {
     return "comment";
   }
   const startsLine = stream.string.slice(0, stream.pos).trim() === "";
-  if (stream.match(ENTRY, false) || (startsLine && stream.match(/^@[\w-]+\s*(?:%|$)/, false))) {
-    stream.next();
-    stream.eatWhile(/[\w-]/);
+  if (stream.match(ENTRY, false) || (startsLine && stream.match(/^@[\p{L}\p{M}\p{N}_-]+\s*(?:%|$)/u, false))) {
+    stream.match(/^@[\p{L}\p{M}\p{N}_-]+/u);
     state.type = stream.current().slice(1).toLowerCase();
     state.mode = "open";
     return "keyword";

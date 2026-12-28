@@ -1,5 +1,5 @@
 import { invertedEffects } from "@codemirror/commands";
-import { RangeSet, RangeValue, StateEffect, StateField, type ChangeSet, type EditorState, type Extension } from "@codemirror/state";
+import { RangeSet, RangeValue, StateEffect, StateField, type ChangeSet, type EditorState, type Extension, type Range } from "@codemirror/state";
 
 /*
  * CodeMirror documents know only one kind of line break. This keeps the original kinds beside the
@@ -9,9 +9,6 @@ import { RangeSet, RangeValue, StateEffect, StateField, type ChangeSet, type Edi
 export type LineBreak = "\n" | "\r\n" | "\r";
 
 class BreakMark extends RangeValue {
-  // Text typed at either side of the line break does not become part of the mark.
-  startSide = 1;
-  endSide = -1;
   constructor(readonly lineBreak: LineBreak) {
     super();
   }
@@ -80,14 +77,25 @@ export function writeLineBreaks(state: EditorState): string {
 /** Replaces all line breaks. */
 export const setLineBreaks = StateEffect.define<LineBreaks>();
 
-/** RangeSet.map keeps a mark if its line break was replaced and not just deleted. So those go first. */
+/**
+ * Moves the marks in one pass. RangeSet.map would also keep a mark if its line break was replaced, and it
+ * takes seconds for thousands of changes.
+ */
 function mapMarks(marks: RangeSet<BreakMark>, changes: ChangeSet): RangeSet<BreakMark> {
   if (marks.size === 0) return marks;
-  changes.iterChangedRanges((from, to) => {
-    if (from === to) return;
-    marks = marks.update({ filterFrom: from, filterTo: to, filter: (at) => at < from || at >= to });
-  });
-  return marks.map(changes);
+  const mapped: Range<BreakMark>[] = [];
+  const cursor = marks.iter();
+  let shift = 0;
+  const keepUntil = (end: number) => {
+    for (; cursor.value && cursor.from < end; cursor.next()) mapped.push(cursor.value.range(cursor.from + shift, cursor.to + shift));
+  };
+  changes.iterChangedRanges((from, to, _newFrom, newTo) => {
+    keepUntil(from);
+    while (cursor.value && cursor.from < to) cursor.next();
+    shift = newTo - to;
+  }, true);
+  keepUntil(Infinity);
+  return RangeSet.of(mapped);
 }
 
 const lineBreaksField = StateField.define<LineBreaks>({

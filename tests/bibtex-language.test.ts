@@ -130,6 +130,18 @@ describe("comments", () => {
   });
 });
 
+it("knows entry types with accents", () => {
+  const seen = styled("@misc{open,\n@th\u00e8se{k,\n year=2024\n}\n@the\u0300se{l}");
+  expect(seen.filter((part) => /^(?:keyword|labelName)/.test(part))).toEqual([
+    "keyword:@misc",
+    "labelName:open",
+    "keyword:@th\u00e8se",
+    "labelName:k",
+    "keyword:@the\u0300se",
+    "labelName:l",
+  ]);
+});
+
 describe("percent signs before the key", () => {
   it.each(["@misc{key%old}\n , year=1}", "@misc(key%old)\n , year=1)"])("end the key in %j", (text) => {
     expect(without("comment", styled(text))).toEqual(["keyword:@misc", "labelName:key", "propertyName:year", "number:1"]);
