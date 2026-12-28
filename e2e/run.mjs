@@ -26,7 +26,7 @@ async function mainCases() {
     "other.bib": "@misc{other,\n}\n",
     "note.md": "[[refs.bib]]\n",
   };
-  const o = await startObsidian({ files, port: 9341 });
+  const o = await startObsidian({ files });
   const disk = (name) => readFile(join(o.vault, name), "utf8");
   const open = (name, state) =>
     o.run(async (n, s) => app.workspace.getLeaf(false).openFile(file(n), { active: true, eState: s }), name, state);
@@ -89,8 +89,33 @@ async function mainCases() {
       assert.deepEqual(seen, { text: expected, head: "@misc{other,\n% mine".length });
     });
 
-    await check("closing the tab saves pending edits", async () => {
+    await check("undo after an external change does not touch other lines", async () => {
+      await writeFile(join(o.vault, "other.bib"), "one\ntwo\nthree\n");
+      await o.run(() => sleep(500));
+      await open("other.bib", { line: 1, focus: true });
+      await o.press("Delete", "Delete", 46);
+      await o.run(() => app.workspace.activeLeaf.view.save());
+      await writeFile(join(o.vault, "other.bib"), "ONE\nwo\nTHREE\n");
+      await o.run(() => sleep(1000));
+      await o.press("z", "KeyZ", 90, META);
+      await o.run(() => app.workspace.activeLeaf.view.save());
+      assert.equal(await disk("other.bib"), "ONE\ntwo\nTHREE\n");
+    });
+
+    await check("typing at the end of a CRLF line in a mixed file keeps the line break whole", async () => {
+      await writeFile(join(o.vault, "mixed.bib"), files["mixed.bib"]);
+      await o.run(() => sleep(500));
       await open("mixed.bib", { focus: true });
+      await o.press("End", "End", 35);
+      await o.insertText("Z");
+      await o.run(() => app.workspace.activeLeaf.view.save());
+      assert.equal(await disk("mixed.bib"), "@misc{a,Z\r\n}\n");
+      await writeFile(join(o.vault, "mixed.bib"), "%" + files["mixed.bib"]);
+      await o.run(() => sleep(500));
+    });
+
+    await check("closing the tab saves pending edits", async () => {
+      await open("mixed.bib", { line: 0, focus: true });
       await o.insertText("Y");
       await o.run(async () => {
         app.workspace.activeLeaf.detach();
@@ -146,7 +171,7 @@ async function clashCase() {
   const claim = `const o = require("obsidian");
     class V extends o.TextFileView { getViewType() { return "claim"; } getViewData() { return this.data; } setViewData() {} clear() {} }
     module.exports = class extends o.Plugin { onload() { this.registerView("claim", (l) => new V(l)); this.registerExtensions(["bib"], "claim"); } };`;
-  const o = await startObsidian({ files: { "refs.bib": BIB }, extraPlugins: { claim }, port: 9342 });
+  const o = await startObsidian({ files: { "refs.bib": BIB }, extraPlugins: { claim } });
   try {
     await check("a clash with another plugin shows a notice, and the way out works", async () => {
       const seen = await o.run(async () => {

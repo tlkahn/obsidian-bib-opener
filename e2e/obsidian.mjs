@@ -1,15 +1,16 @@
 // Starts the installed Obsidian with its own profile and a temporary vault, and runs code in it.
 // It never touches a real vault or an Obsidian that is already running.
 import { spawn } from "node:child_process";
-import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const APP = process.env.OBSIDIAN_PATH ?? "/Applications/Obsidian.app/Contents/MacOS/Obsidian";
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export async function startObsidian({ files, extraPlugins = {}, port }) {
+export async function startObsidian({ files, extraPlugins = {} }) {
   const base = await mkdtemp(join(tmpdir(), "bib-opener-e2e-"));
   const vault = join(base, "vault");
   const profile = join(base, "profile");
@@ -31,7 +32,7 @@ export async function startObsidian({ files, extraPlugins = {}, port }) {
     JSON.stringify({ updateDisabled: true, vaults: { e2e0000000000001: { path: vault, ts: 1, open: true } } }),
   );
 
-  const child = spawn(APP, [`--user-data-dir=${profile}`, `--remote-debugging-port=${port}`], { stdio: "ignore" });
+  const child = spawn(APP, [`--user-data-dir=${profile}`, "--remote-debugging-port=0"], { stdio: "ignore" });
   const exited = new Promise((resolve) => child.once("exit", resolve));
   const stop = async () => {
     child.kill();
@@ -42,7 +43,7 @@ export async function startObsidian({ files, extraPlugins = {}, port }) {
   };
 
   try {
-    const socket = await connect(port);
+    const socket = await connect(profile, child);
     let id = 0;
     const waiting = new Map();
     socket.onmessage = ({ data }) => {
@@ -107,9 +108,12 @@ export async function startObsidian({ files, extraPlugins = {}, port }) {
   }
 }
 
-async function connect(port) {
+/** The system chooses a free port. Only the new profile says which, so no other Obsidian can be reached. */
+async function connect(profile, child) {
   for (let attempt = 0; attempt < 100; attempt++) {
+    if (child.exitCode !== null) throw new Error(`Obsidian exited with code ${child.exitCode}`);
     try {
+      const [port] = (await readFile(join(profile, "DevToolsActivePort"), "utf8")).split("\n");
       const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
       const page = targets.find((t) => t.type === "page" && t.url.includes("index.html"));
       if (page) {
