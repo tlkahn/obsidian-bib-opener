@@ -131,6 +131,15 @@ describe("comments", () => {
 });
 
 describe("percent signs before the key", () => {
+  it.each(["@misc{key%old}\n , year=1}", "@misc(key%old)\n , year=1)"])("end the key in %j", (text) => {
+    expect(without("comment", styled(text))).toEqual(["keyword:@misc", "labelName:key", "propertyName:year", "number:1"]);
+  });
+
+  it("can follow @comment", () => {
+    const text = "@comment % x\n{\n@misc{hidden, year=1}\n}\n@misc{active}";
+    expect(without("comment", styled(text))).toEqual(["keyword:@misc", "labelName:active"]);
+  });
+
   it.each(["@misc{% note\n  abc, year=1}", "@misc % note\n{abc, year=1}", "@misc\n% note {x,\n{abc, year=1}"])(
     "start a comment in %j",
     (text) => {

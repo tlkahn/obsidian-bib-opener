@@ -72,12 +72,14 @@ export class BibEditor {
     const { text, breaks } = readLineBreaks(content);
     const { state } = this.view;
     const { doc } = state;
-    const changes = state.changes(lineChanges(doc.toString(), text) ?? { from: 0, to: doc.length, insert: text });
+    const changes = state.changes(lineChanges(doc.toString(), text));
     this.staleDrag = true;
     // Further cursors could end up in other entries, where the user does not expect to type. A selection
     // could grow over new entries.
     const { main } = state.selection;
-    const range = changes.touchesRange(main.from, main.to) ? EditorSelection.cursor(main.head) : main;
+    let isChanged = false;
+    changes.iterChangedRanges((from, to) => (isChanged ||= from < main.to && to > main.from));
+    const range = isChanged ? EditorSelection.cursor(main.head) : main;
     this.view.dispatch({
       changes,
       selection: mapSelection(EditorSelection.create([range]), changes),

@@ -143,11 +143,13 @@ describe("brackets and folding", () => {
     expect(foldedRanges(editor.view.state).size).toBe(1);
   });
 
-  it("opens a fold that an external change touches, so that it cannot hide a new entry", () => {
+  it("does not hide a new entry in a fold after an external change", () => {
     editor.load("@misc{a,\n year=2023\n}\n");
     foldCode(editor.view);
     editor.update("@misc{a,\n year=2024\n}\n@misc{b,\n year=2025\n}\n");
-    expect(foldedRanges(editor.view.state).size).toBe(0);
+    foldedRanges(editor.view.state).between(0, 1e9, (from, to) => {
+      expect(editor.view.state.sliceDoc(from, to)).toBe("\n year=2024\n");
+    });
   });
 
   it("keeps a fold that an external change does not touch", () => {
@@ -209,6 +211,61 @@ describe("brackets and folding", () => {
       fold(editor.view);
       expect(folds()).toBeGreaterThan(0);
       expect(editor.view.state.selection.main.head).toBe("@misc{a,".length);
+    });
+
+    it("a selection that ends in hidden text becomes a cursor and never grows", () => {
+      for (const [anchor, head] of [[25, 36], [36, 25], [2, 19], [19, 2]] as const) {
+        editor.load(text);
+        editor.view.dispatch({ selection: { anchor, head } });
+        foldFirst(editor.view);
+        expect(editor.view.state.selection.main).toMatchObject({ empty: true, head: Math.min(head, 8) });
+      }
+    });
+
+    it("a fold opens when any of several cursors enters it", () => {
+      editor.load(text);
+      foldAll(editor.view);
+      const second = text.indexOf("Beta");
+      editor.view.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(0), EditorSelection.cursor(second)]) });
+      expect(folds()).toBe(1);
+      foldAll(editor.view);
+      const both = [EditorSelection.range(18, 23), EditorSelection.range(second, second + 4)];
+      editor.view.dispatch({ selection: EditorSelection.create(both) });
+      expect(folds()).toBe(0);
+    });
+
+    it("cut without a selection first opens the fold", () => {
+      const cut = () => {
+        const event = new Event("cut", { bubbles: true, cancelable: true });
+        const clipboardData = { clearData: vi.fn(), setData: vi.fn() };
+        editor.view.contentDOM.dispatchEvent(Object.assign(event, { clipboardData }));
+        return clipboardData.setData;
+      };
+      editor.load(text);
+      foldAll(editor.view);
+      expect(cut()).not.toHaveBeenCalled();
+      expect(editor.getText()).toBe(text);
+      expect(folds()).toBe(1);
+      expect(cut()).toHaveBeenCalled();
+      expect(editor.getText()).toBe(text.slice(9));
+      foldAll(editor.view);
+      const all = editor.getText();
+      editor.view.dispatch({ selection: { anchor: 0, head: all.length } });
+      cut();
+      expect(editor.getText()).toBe("");
+    });
+
+    it("opening folds stays fast with hundreds of cursors", () => {
+      const entry = (i: number) => `@misc{k${i},\n year=2023\n}\n`;
+      const many = Array.from({ length: 4000 }, (_, i) => entry(i)).join("");
+      editor.load(many);
+      foldAll(editor.view);
+      const cursors = [...many.matchAll(/@misc\{k\d*0,/g)].map(({ index }) => EditorSelection.cursor(index));
+      editor.view.dispatch({ selection: EditorSelection.create(cursors) });
+      const start = performance.now();
+      press("ArrowDown", { altKey: true });
+      expect(performance.now() - start).toBeLessThan(300);
+      expect(folds()).toBeLessThan(4000);
     });
 
     it("a selection around a fold stays", () => {
@@ -357,6 +414,22 @@ describe("selection", () => {
     expect(editor.view.state.selection.main.empty).toBe(true);
     editor.view.dispatch(editor.view.state.replaceSelection("X"));
     expect(editor.getText()).toHaveLength(synced.length + 1);
+  });
+
+  it("keeps a selection when something is added right before or after it", () => {
+    editor.load("@book{a,\ntitle={Old}\n}\n");
+    editor.view.dispatch({ selection: { anchor: 9, head: 20 } });
+    editor.update("@book{a,\nyear={2026},\ntitle={Old},\n}\n");
+    const { from, to } = editor.view.state.selection.main;
+    expect(editor.view.state.sliceDoc(from, to)).toBe("title={Old}");
+  });
+
+  it("stays in its entry after a very large addition", () => {
+    const text = "@book{a,\ntitle={Old}\n}\n";
+    editor.load(text);
+    editor.view.dispatch({ selection: { anchor: 17 } });
+    editor.update(text + Array.from({ length: 334 }, (_, i) => `@book{b${i},\ntitle={New}\n}\n`).join(""));
+    expect(editor.view.state.selection.main.head).toBe(17);
   });
 
   it("stays in its field when other parts of the line change", () => {

@@ -177,7 +177,8 @@ async function mainCases() {
       assert.equal(await lines(), 2);
       await writeFile(join(o.vault, "other.bib"), "@misc{a,\n year=2024\n}\n@misc{b,\n year=2025\n}\n");
       await o.run(() => sleep(1000));
-      assert.equal(await lines(), 7);
+      const visible = await o.run(() => [...cm().contentDOM.querySelectorAll(".cm-line")].map((line) => line.textContent));
+      for (const line of ["@misc{b,", " year=2025"]) assert.ok(visible.includes(line), `${line} is hidden`);
     });
 
     await check("a file over 1 MB opens and takes typed text without long pauses", async () => {

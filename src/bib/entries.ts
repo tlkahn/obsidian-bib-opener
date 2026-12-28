@@ -1,5 +1,5 @@
 import { StringStream } from "@codemirror/language";
-import { startState, token, type Mode } from "../editor/bibtex-language";
+import { startsEntry, startState, token, type Mode } from "../editor/bibtex-language";
 
 export interface BibEntry {
   key: string;
@@ -49,7 +49,7 @@ export function readEntries(text: string): BibEntry[] {
       const before = state.mode;
       const style = token(stream, state);
       const part = stream.current();
-      if (style === "keyword" || (style === "comment" && state.mode === "open")) {
+      if (startsEntry(stream, state)) {
         // Still open here means that its closing bracket is missing.
         finish(lineNumber - 1);
         entry = { key: "", type: state.type, firstLine: lineNumber, fields: new Map() };
