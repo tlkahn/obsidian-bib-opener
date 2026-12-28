@@ -224,6 +224,22 @@ describe("selection", () => {
     expect(editor.view.state.sliceDoc(from, to)).toBe("title={Old}");
   });
 
+  it("does not follow its old text to another entry", () => {
+    editor.load("@book{a,\n year={2024}\n}\n");
+    editor.view.dispatch({ selection: { anchor: 16, head: 20 } });
+    editor.update("@book{a,\n year={2025}\n}\n@book{b,\n year={2024}\n}\n");
+    const { empty, head } = editor.view.state.selection.main;
+    expect({ empty, inField: head >= 16 && head <= 20 }).toEqual({ empty: true, inField: true });
+  });
+
+  it("stays below the last entry when the entry gets a field", () => {
+    editor.load("@book{a,title={Old}}\n");
+    editor.view.dispatch({ selection: { anchor: 21 } });
+    const synced = "@book{a,title={Old},year=2026}\n";
+    editor.update(synced);
+    expect(editor.view.state.selection.main.head).toBe(synced.length);
+  });
+
   it("keeps a selection from a comment to an entry when another entry changes", () => {
     const text = "% old\n@book{a,title={A}}\n@book{b,title={B}}\n";
     editor.load(text);
@@ -298,6 +314,20 @@ describe("selection", () => {
     const { anchor, head } = editor.view.state.selection.main;
     expect([anchor, head]).toEqual([12, 9]);
   });
+});
+
+it("ignores pasted files, but not pasted text", () => {
+  const paste = (text: string) => {
+    const event = new Event("paste", { bubbles: true, cancelable: true });
+    const clipboardData = { types: text ? ["text/plain"] : ["Files"], getData: (type: string) => (type === "text/plain" ? text : "") };
+    editor.view.contentDOM.dispatchEvent(Object.assign(event, { clipboardData }));
+  };
+  editor.load("title={Old}");
+  editor.view.dispatch({ selection: { anchor: 7, head: 10 } });
+  paste("");
+  expect(editor.getText()).toBe("title={Old}");
+  paste("New");
+  expect(editor.getText()).toBe("title={New}");
 });
 
 describe("drag and drop", () => {

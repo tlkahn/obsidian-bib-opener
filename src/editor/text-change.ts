@@ -94,11 +94,14 @@ function entriesOf(text: string): Part[] {
   return partsFrom(starts, text.length);
 }
 
-/** The parts of an entry: its start up to the first field, without a name, and then the fields. */
+/** The parts of an entry: its start up to the first field, the fields, and the text behind the closing bracket. */
 function fieldsOf(entry: string): Part[] {
   const words = [...entry.matchAll(/([\p{L}\p{M}\p{N}_-]+)\s*(=)?/gu)].filter((match) => match[2]);
   const starts = words.map((match) => ({ name: match[1]!.toLowerCase(), from: match.index }));
-  return partsFrom([{ name: "", from: 0 }, ...starts], entry.length);
+  const bracket = Math.max(entry.lastIndexOf("}"), entry.lastIndexOf(")"));
+  const end = bracket < 0 ? entry.length : bracket;
+  const parts = partsFrom([{ name: "", from: 0 }, ...starts.filter(({ from }) => from < end)], end);
+  return bracket < 0 ? parts : [...parts, { name: "}", from: bracket + 1, to: entry.length }];
 }
 
 /** The part with the same name in both lists, if there is only one of them in each. */

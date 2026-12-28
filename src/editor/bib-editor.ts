@@ -21,14 +21,16 @@ function selectionAfterUpdate({ doc, selection: { main } }: EditorState, changes
   const anchor = main.empty ? head : followField(before, text, main.anchor);
   if (head !== null && anchor !== null) {
     const isSame = text.slice(Math.min(anchor, head), Math.max(anchor, head)) === before.slice(main.from, main.to);
-    if (isSame && anchor <= head === main.anchor <= main.head) return EditorSelection.single(anchor, head);
+    const isSameDirection = anchor <= head === main.anchor <= main.head;
+    return EditorSelection.single(isSame && isSameDirection ? anchor : head, head);
   }
   // A selection with changes in it could grow over new entries.
   let isChanged = false;
   changes.iterChangedRanges((from, to) => (isChanged ||= from < main.to && to > main.from));
-  if (head !== null && (main.empty || isChanged)) return EditorSelection.single(head);
   const range = isChanged ? EditorSelection.cursor(main.head) : main;
-  return mapSelection(EditorSelection.create([range]), changes);
+  const mapped = mapSelection(EditorSelection.create([range]), changes);
+  // Where the field of the head is known, a guess from comparing the texts does not count.
+  return head === null || head === mapped.main.head ? mapped : EditorSelection.single(head);
 }
 
 /** The CodeMirror side of the view. It knows nothing about Obsidian. */
@@ -120,6 +122,13 @@ export class BibEditor {
           },
           dragend: () => {
             this.dragging = false;
+          },
+          paste: (event) => {
+            // An image, for example. CodeMirror would replace the selection with nothing.
+            const data = event.clipboardData;
+            const ignore = !!data && !data.getData("text/plain") && !data.getData("text/uri-list");
+            if (ignore) event.preventDefault();
+            return ignore;
           },
           drop: (event) => {
             // CodeMirror would delete the old place of the dragged text, and read files with a delay.
