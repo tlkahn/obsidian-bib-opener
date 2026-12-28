@@ -1,3 +1,5 @@
+import { ChangeSet } from "@codemirror/state";
+
 export interface TextChange {
   from: number;
   to: number;
@@ -74,6 +76,44 @@ function singleChange(before: string, after: string): TextChange[] {
 
 const shifted = ({ from, to, insert }: TextChange, by: number): TextChange => ({ from: from + by, to: to + by, insert });
 
+const isEntryLabel = (text: string) => text.startsWith("@");
+
+/**
+ * Finds a position again by the key of its entry and the name of its field, also if entries have moved.
+ * @returns null if key or name are missing or not unique
+ */
+export function followField(before: string, after: string, position: number): number | null {
+  const a = splitLines(before);
+  const b = splitLines(after);
+  let line = 0;
+  let column = position;
+  while (line < a.length - 1 && column >= a[line]!.length) column -= a[line++]!.length;
+  const labelsA = a.map(label);
+  const labelsB = b.map(label);
+  let entryA = line;
+  while (entryA >= 0 && !isEntryLabel(labelsA[entryA] ?? "")) entryA--;
+  const entryB = onlyIndex(labelsB, labelsA[entryA]);
+  if (entryB === null || onlyIndex(labelsA, labelsA[entryA]) === null) return null;
+
+  const fieldsOf = (labels: string[], entry: number) => {
+    const next = labels.findIndex((text, i) => i > entry && isEntryLabel(text));
+    return labels.slice(entry, next < 0 ? undefined : next);
+  };
+  const field = labelsA[line];
+  const fieldB = onlyIndex(fieldsOf(labelsB, entryB), field);
+  if (fieldB === null || onlyIndex(fieldsOf(labelsA, entryA), field) === null) return null;
+
+  const target = b[entryB + fieldB]!;
+  const changes = ChangeSet.of(wordChanges(a[line]!, target), a[line]!.length);
+  const start = b.slice(0, entryB + fieldB).reduce((sum, text) => sum + text.length, 0);
+  return start + changes.mapPos(column, -1);
+}
+
+function onlyIndex(items: string[], item: string | undefined): number | null {
+  const index = item === undefined ? -1 : items.indexOf(item);
+  return index >= 0 && items.lastIndexOf(item!) === index ? index : null;
+}
+
 /** The entry key or field name that a line starts with. Other lines stand for themselves. */
 function label(line: string): string {
   const match = /^\s*(?:@[\w-]+\s*[{(]\s*[^\s,]+|[\w-]+\s*=)/.exec(line);
@@ -91,12 +131,29 @@ function wordChanges(before: string, after: string): TextChange[] {
   // The common start and end stay as they are. Otherwise a word that got longer could be found further on.
   const change = minimalChange(before, after);
   if (!change) return [];
-  if (change.from === change.to || !change.insert) return [change];
+  if (change.from === change.to || !change.insert) return [betweenWords(before, after, change)];
   const words = (text: string) => text.match(/[\p{L}\p{N}]+|\s+|./gu) ?? [];
   const a = words(before.slice(change.from, change.to));
   const b = words(change.insert);
   const changes = changesBetween(a, b, commonUnits(a, b) ?? [], singleChange, () => []);
   return changes.map((inner) => shifted(inner, change.from));
+}
+
+const isInWord = (text: string, position: number) => /^[\p{L}\p{N}]{2}$/u.test(text.slice(position - 1, position + 1));
+
+/**
+ * "title" and "titleaddon=x,title" start and end with the same word, so the added text could be "addon=x,title"
+ * or "titleaddon=x,". Moves the text of a single addition or removal so that it does not split a word.
+ */
+function betweenWords(before: string, after: string, change: TextChange): TextChange {
+  const isAdded = change.from === change.to;
+  const longer = isAdded ? after : before;
+  const length = isAdded ? change.insert.length : change.to - change.from;
+  const isClean = (from: number) => !isInWord(longer, from) && !isInWord(longer, from + length);
+  let from = change.from;
+  while (!isClean(from) && from > 0 && longer[from - 1] === longer[from + length - 1]) from--;
+  if (!isClean(from)) return change;
+  return isAdded ? { from, to: from, insert: longer.slice(from, from + length) } : { from, to: from + length, insert: "" };
 }
 
 type Compare = (before: string, after: string) => TextChange[];
