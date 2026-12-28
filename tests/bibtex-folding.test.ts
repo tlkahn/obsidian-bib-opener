@@ -40,6 +40,12 @@ describe("entryFoldRange", () => {
     expect(folded("@misc{k,\n f = {a\n\n@book{b,\n}")).toBe("@misc{k,...\n\n@book{b,\n}");
   });
 
+  it("does not fold a line in a value that only looks like a block", () => {
+    const text = "@misc{a,\n note={Example syntax:\n  @comment(text here\n }}\n@misc{active, year=2024}\n";
+    expect(folded(text, 3)).toBeNull();
+    expect(folded(text, 1)).toBe("@misc{a,...}\n@misc{active, year=2024}\n");
+  });
+
   it("stops an unclosed entry before a comment block", () => {
     expect(folded("@misc{a,\n title={open\n@comment{keep}\n@book{b,}")).toBe("@misc{a,...\n@comment{keep}\n@book{b,}");
   });

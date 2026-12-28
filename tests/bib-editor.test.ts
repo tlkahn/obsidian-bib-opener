@@ -1,5 +1,5 @@
 import { cursorLineEnd, deleteCharBackward, isolateHistory, redo, undo } from "@codemirror/commands";
-import { foldCode, foldedRanges } from "@codemirror/language";
+import { foldAll, foldCode, foldedRanges, foldEffect } from "@codemirror/language";
 import { selectNextOccurrence } from "@codemirror/search";
 import { EditorSelection } from "@codemirror/state";
 import { EditorView, runScopeHandlers } from "@codemirror/view";
@@ -193,6 +193,63 @@ describe("brackets and folding", () => {
     foldCode(editor.view);
     redo(editor.view);
     expect(foldedRanges(editor.view.state).size).toBe(0);
+  });
+
+  describe("with folded entries", () => {
+    const text = "@misc{a,\n title={Alpha},\n year=2024\n}\n@misc{b,\n title={Beta},\n}\n";
+    const folds = () => foldedRanges(editor.view.state).size;
+    const press = (key: string, modifiers: KeyboardEventInit) =>
+      runScopeHandlers(editor.view, new KeyboardEvent("keydown", { key, ...modifiers }), "editor");
+
+    const foldFirst = (view: EditorView) => view.dispatch({ effects: foldEffect.of({ from: 8, to: text.indexOf("}\n@") }) });
+
+    it.each([foldFirst, foldAll])("the cursor moves out of the hidden text", (fold) => {
+      editor.load(text);
+      editor.view.dispatch({ selection: { anchor: 19 } });
+      fold(editor.view);
+      expect(folds()).toBeGreaterThan(0);
+      expect(editor.view.state.selection.main.head).toBe("@misc{a,".length);
+    });
+
+    it("a selection around a fold stays", () => {
+      editor.load(text);
+      editor.view.dispatch({ selection: { anchor: 0, head: text.length } });
+      foldAll(editor.view);
+      expect(editor.view.state.selection.main).toMatchObject({ from: 0, to: text.length });
+    });
+
+    it.each([
+      ["move down", "ArrowDown", { altKey: true }],
+      ["copy down", "ArrowDown", { altKey: true, shiftKey: true }],
+      ["copy up", "ArrowUp", { altKey: true, shiftKey: true }],
+    ])("%s first opens the fold", (_name, key, modifiers) => {
+      editor.load(text);
+      foldAll(editor.view);
+      press(key, modifiers);
+      expect(editor.getText()).toBe(text);
+      expect(folds()).toBe(1);
+      press(key, modifiers);
+      expect(editor.getText()).not.toBe(text);
+    });
+
+    it("moving a line across a fold first opens it", () => {
+      editor.load(`% x\n${text}`);
+      foldAll(editor.view);
+      press("ArrowDown", { altKey: true });
+      expect(editor.getText()).toBe(`% x\n${text}`);
+      expect(folds()).toBe(1);
+    });
+
+    it("replacing in all of them stays fast", () => {
+      editor.load(Array.from({ length: 800 }, (_, i) => `@misc{k${i},\n year=2023\n}\n`).join(""));
+      foldAll(editor.view);
+      expect(folds()).toBe(800);
+      const changes = [...editor.getText().matchAll(/2023/g)].map(({ index }) => ({ from: index, to: index + 4, insert: "2024" }));
+      const start = performance.now();
+      editor.view.dispatch({ changes });
+      expect(performance.now() - start).toBeLessThan(500);
+      expect(folds()).toBe(800);
+    });
   });
 
   it("does not take a parenthesis in a value for a wrong bracket", () => {

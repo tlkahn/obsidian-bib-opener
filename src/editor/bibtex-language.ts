@@ -26,7 +26,7 @@ const ENTRY = /^@[\w-]+\s*[{(]/;
  * A line that starts a new entry even if the one above is still open. Wrapped values contain lines such as
  * "@smith (2020) shows". So with "(" or leading space, a key with "," or "=" has to follow.
  */
-const NEXT_ENTRY = /^(?:@[\w-]+\s*(?:[{%]|$)|\s*@[\w-]+\s*[{(]\s*(?:[^\s,={}()"#%]+\s*(?:[,=]|$)|$))/;
+export const NEXT_ENTRY = /^(?:@[\w-]+\s*(?:[{%]|$)|\s*@[\w-]+\s*[{(]\s*(?:[^\s,={}()"#%]+\s*(?:[,=]|$)|$))/;
 
 export const startState = (): State => ({ mode: "outside", type: "", close: "}", depth: 0 });
 
