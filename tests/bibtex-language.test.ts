@@ -1,0 +1,166 @@
+import { classHighlighter, highlightTree } from "@lezer/highlight";
+import { describe, expect, it } from "vitest";
+import { bibtexLanguage } from "../src/editor/bibtex-language";
+
+/** Tokens as "kind:text", without unstyled text. Neighbours of the same kind are joined. */
+function tokens(text: string): string[] {
+  const result: string[] = [];
+  highlightTree(bibtexLanguage.parser.parse(text), classHighlighter, (from, to, classes) => {
+    const kind = classes.split(" ")[0]?.replace("tok-", "") ?? "";
+    result.push(`${kind}:${text.slice(from, to)}`);
+  });
+  return result;
+}
+const without = (kind: string, list: string[]) => list.filter((t) => !t.startsWith(`${kind}:`));
+const styled = (text: string) => without("punctuation", tokens(text));
+
+describe("entries", () => {
+  it("marks type, key, field name and punctuation", () => {
+    expect(tokens("@book{knuth:84,\n  year = 1984,\n}")).toEqual([
+      "keyword:@book",
+      "punctuation:{",
+      "labelName:knuth:84",
+      "punctuation:,",
+      "propertyName:year",
+      "punctuation:=",
+      "number:1984",
+      "punctuation:,",
+      "punctuation:}",
+    ]);
+  });
+
+  it("accepts spaces, line breaks and parentheses around the parts", () => {
+    expect(styled("@Book (\n  key ,\n  note = {a) b}\n)\nafter")).toEqual([
+      "keyword:@Book",
+      "labelName:key",
+      "propertyName:note",
+      "string:{a) b}",
+      "comment:after",
+    ]);
+  });
+
+  it("marks field names with dashes, digits and colons", () => {
+    expect(styled("@misc{k, date-added = 1, bdsk-url-1 = 2, a:b = 3}")).toContain("propertyName:bdsk-url-1");
+  });
+
+  it("handles an entry without a key or fields", () => {
+    expect(styled("@misc{}\n@misc{k}")).toEqual(["keyword:@misc", "keyword:@misc", "labelName:k"]);
+  });
+});
+
+describe("values", () => {
+  const value = (text: string) => styled(`@misc{k, f = ${text}, g = 1}`).slice(3, -2);
+
+  it.each([
+    ["{a {B} c}", ["string:{a {B} c}"]],
+    ['"a {"} c"', ['string:"a {"} c"']],
+    ['"M{\\"u}ller"', ['string:"M{\\"u}ller"']],
+    ["{100% @home, x = 1}", ["string:{100% @home, x = 1}"]],
+    ["jan", ["variableName:jan"]],
+    ['"1~" # jan', ['string:"1~"', "variableName:jan"]],
+  ])("marks %s", (text, expected) => {
+    expect(value(text)).toEqual(expected);
+  });
+
+  it("counts escaped braces, as BibTeX does", () => {
+    expect(styled("@misc{k, f = {\\{}, g = 1}").slice(3)).toEqual(["string:{\\{}, g = 1}"]);
+  });
+
+  it("continues a value over lines", () => {
+    expect(styled("@misc{k,\n f = {a\n  b},\n g = 1}")).toEqual([
+      "keyword:@misc",
+      "labelName:k",
+      "propertyName:f",
+      "string:{a",
+      "string:b}",
+      "propertyName:g",
+      "number:1",
+    ]);
+  });
+});
+
+describe("special entries", () => {
+  it("treats @string as a macro definition", () => {
+    expect(styled('@STRING{acm = "ACM"}')).toEqual(["keyword:@STRING", "propertyName:acm", 'string:"ACM"']);
+  });
+
+  it("treats @preamble as a value", () => {
+    expect(styled('@preamble{"\\newcommand" # x}')).toEqual([
+      "keyword:@preamble",
+      'string:"\\newcommand"',
+      "variableName:x",
+    ]);
+  });
+
+  it("treats @comment as a comment up to its closing brace", () => {
+    expect(tokens("@comment{a {b}\n c} d\n@misc{k}").map((t) => t.split(":")[0])).toEqual([
+      "comment",
+      "comment",
+      "comment",
+      "keyword",
+      "punctuation",
+      "labelName",
+      "punctuation",
+    ]);
+  });
+
+  it("treats @comment without a brace as a comment to the end of the line", () => {
+    expect(styled("@comment hello {\n@misc{k}")).toEqual(["comment:@comment hello {", "keyword:@misc", "labelName:k"]);
+  });
+});
+
+describe("comments", () => {
+  it("marks text outside entries", () => {
+    expect(styled("me@home.org wrote\n% x\n@misc{k}")).toEqual([
+      "comment:me@home.org wrote",
+      "comment:% x",
+      "keyword:@misc",
+      "labelName:k",
+    ]);
+  });
+
+  it("marks % lines between fields", () => {
+    expect(styled("@misc{k,\n % f = {,\n g = 1}")).toEqual([
+      "keyword:@misc",
+      "labelName:k",
+      "comment:% f = {,",
+      "propertyName:g",
+      "number:1",
+    ]);
+  });
+});
+
+describe("recovery", () => {
+  it.each(["@misc{a,\n f = {open\n", '@misc{a,\n f = "open\n', "@misc{a,\n f = 1\n", "@misc{a\n", "@misc\n"])(
+    "%j does not swallow the next entry",
+    (broken) => {
+      expect(styled(`${broken}@book{b,\n year = 1}`).slice(-4)).toEqual([
+        "keyword:@book",
+        "labelName:b",
+        "propertyName:year",
+        "number:1",
+      ]);
+    },
+  );
+
+  it("keeps entries inside @comment{...} disabled", () => {
+    expect(styled("@comment{\n@book{b,\n year = 1}\n}\n@misc{k}")).toEqual([
+      "comment:@comment{",
+      "comment:@book{b,",
+      "comment:year = 1}",
+      "comment:}",
+      "keyword:@misc",
+      "labelName:k",
+    ]);
+  });
+});
+
+it("gets through any input", () => {
+  const parts = ["@", "misc", "comment", "string", "{", "}", "(", ")", '"', ",", "=", "#", "%", "\\", "1", " ", "\n", "\r", "é"];
+  let seed = 1;
+  const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  for (let i = 0; i < 3000; i++) {
+    const text = Array.from({ length: 25 }, () => parts[Math.floor(random() * parts.length)]).join("");
+    expect(() => tokens(text), JSON.stringify(text)).not.toThrow();
+  }
+});
