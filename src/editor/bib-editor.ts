@@ -2,30 +2,19 @@ import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { bracketMatching, foldedRanges, foldGutter, foldKeymap, unfoldEffect } from "@codemirror/language";
 import { highlightSelectionMatches, openSearchPanel, searchKeymap } from "@codemirror/search";
-import { Annotation, Compartment, EditorSelection, EditorState, type ChangeSet, type StateEffect } from "@codemirror/state";
+import { Annotation, Compartment, EditorSelection, EditorState, type StateEffect } from "@codemirror/state";
 import { drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
 import { bibtexColors } from "./bibtex-colors";
 import { bibtexFolding } from "./bibtex-folding";
 import { bibtexLanguage } from "./bibtex-language";
 import { lineBreaks, readLineBreaks, setLineBreaks, writeLineBreaks } from "./line-breaks";
 import { literalSearch } from "./literal-search";
+import { mapSelection, safeSelection } from "./safe-selection";
 import { lineChanges } from "./text-change";
 import { obsidianTheme } from "./theme";
 
 /** Marks changes that come from the file and not from the user. */
 const fromFile = Annotation.define<boolean>();
-
-/** Like EditorSelection.map, which returns a range that ends before it starts if its text was replaced. */
-function mapSelection(selection: EditorSelection, changes: ChangeSet): EditorSelection {
-  const ranges = selection.ranges.map(({ empty, from, to, anchor, head }) => {
-    if (empty) return EditorSelection.cursor(changes.mapPos(head, -1));
-    const start = changes.mapPos(from, 1);
-    const end = changes.mapPos(to, -1);
-    if (start >= end) return EditorSelection.cursor(end);
-    return anchor < head ? EditorSelection.range(start, end) : EditorSelection.range(end, start);
-  });
-  return EditorSelection.create(ranges, selection.mainIndex);
-}
 
 /** The CodeMirror side of the view. It knows nothing about Obsidian. */
 export class BibEditor {
@@ -61,9 +50,11 @@ export class BibEditor {
       if (changes.touchesRange(from, to)) unfold.push(unfoldEffect.of({ from, to }));
     });
     this.view.dispatch({ effects: unfold });
+    // Further cursors could end up in other entries, where the user does not expect to type.
+    const main = EditorSelection.create([state.selection.main]);
     this.view.dispatch({
       changes,
-      selection: mapSelection(state.selection, changes),
+      selection: mapSelection(main, changes),
       effects: [setLineBreaks.of(breaks), this.history.reconfigure([])],
       annotations: fromFile.of(true),
     });
@@ -113,7 +104,7 @@ export class BibEditor {
         highlightActiveLine(),
         highlightSelectionMatches(),
         literalSearch,
-        EditorState.allowMultipleSelections.of(true),
+        safeSelection,
         EditorView.lineWrapping,
         keymap.of([...closeBracketsKeymap, ...foldKeymap, ...searchKeymap, ...historyKeymap, ...defaultKeymap, indentWithTab]),
         EditorView.updateListener.of((update) => {
