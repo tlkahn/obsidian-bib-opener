@@ -331,7 +331,8 @@ describe("selection", () => {
     ["@book{a,\n% title={Old},\nyear=2024\n}", "% title={Old},\n", "@book{a,\nauthor={Ann},\n% title={Old},\nyear=2024\n}"],
     ["@book{a,\n  % one\n  % two\n x=1\n}", "  % one\n  % two\n", "@book{a,\n y=1,\n  % one\n  % two\n x=1\n}"],
     ["@book{a}\n % one\n@book{b}\n", " % one\n", "@book{a}\n@book{c}\n % one\n@book{b}\n"],
-  ])("keeps selected comment lines whole: %j", (before, selected, after) => {
+    ["@book{a,\nx={A}, % ok\ny={B}, % ok\nz={C},\n}", "y={B}, % ok\n", "@book{a,\ny={B}, % ok\nx={A}, % ok\nz={C},\n}"],
+  ])("keeps selected lines with comments whole: %j", (before, selected, after) => {
     editor.load(before);
     const anchor = before.indexOf(selected);
     editor.view.dispatch({ selection: { anchor, head: anchor + selected.length } });

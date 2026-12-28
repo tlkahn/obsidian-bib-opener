@@ -85,7 +85,7 @@ interface Part extends Range {
   name: string;
 }
 
-/** A comment, named by its text. It starts with its indentation if it has a line of its own. */
+/** A comment, named by its text, and by its field if it is in the same line. It starts with its indentation if it has a line of its own. */
 interface Comment extends Part {
   indentation: number;
 }
@@ -171,8 +171,10 @@ function readEntries(text: string): Entry[] {
       const lineEnd = text.indexOf("\n", index);
       tokens.lastIndex = lineEnd < 0 ? text.length : lineEnd;
       if (!close) continue;
-      const from = startOfLine(text, index) ?? index;
-      const name = text.slice(index, tokens.lastIndex);
+      const lineStart = startOfLine(text, index);
+      const from = lineStart ?? index;
+      // Behind a field, the same comment can occur several times. There it belongs to its field.
+      const name = (lineStart === null ? `${field.name}\n` : "") + text.slice(index, tokens.lastIndex);
       entries[entries.length - 1]?.comments.push({ name, from, to: tokens.lastIndex, indentation: index - from });
     } else if (!close) continue;
     else if (found === "{") {
