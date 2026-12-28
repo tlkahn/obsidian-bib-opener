@@ -1,0 +1,15 @@
+.bib-opener-view {
+  padding: 0;
+}
+
+.bib-opener-view .cm-editor {
+  height: 100%;
+  font-family: var(--font-monospace);
+  font-size: var(--font-text-size);
+}
+
+.bib-opener-view .cm-gutters {
+  background-color: transparent;
+  border: none;
+  color: var(--text-faint);
+}
