@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { minimalChange } from "../src/editor/text-change";
+import { lineChanges, minimalChange } from "../src/editor/text-change";
 
 describe("minimalChange", () => {
   it("returns null for equal texts", () => {
@@ -18,5 +18,47 @@ describe("minimalChange", () => {
     ["shrink a run of equal characters", "aaa", "aa", { from: 2, to: 3, insert: "" }],
   ])("%s", (_name, before, after, expected) => {
     expect(minimalChange(before, after)).toEqual(expected);
+  });
+});
+
+describe("lineChanges", () => {
+  const apply = (text: string, changes: { from: number; to: number; insert: string }[]) =>
+    [...changes].reverse().reduce((t, { from, to, insert }) => t.slice(0, from) + insert + t.slice(to), text);
+
+  it("returns one change per changed block and leaves the lines between alone", () => {
+    expect(lineChanges("one\nto\nthree\n", "ONE\nto\nTHREE\n")).toEqual([
+      { from: 0, to: 3, insert: "ONE" },
+      { from: 7, to: 12, insert: "THREE" },
+    ]);
+  });
+
+  it("returns no change for equal texts", () => {
+    expect(lineChanges("a\nb", "a\nb")).toEqual([]);
+  });
+
+  it("rebuilds the target for any input", () => {
+    let seed = 3;
+    const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+    const text = () => Array.from({ length: random(12) }, () => ["a\n", "b\n", "c\n", "\n", "ab"][random(5)]).join("");
+    for (let i = 0; i < 5000; i++) {
+      const [before, after] = [text(), text()];
+      const changes = lineChanges(before, after);
+      expect(changes && apply(before, changes), JSON.stringify([before, after])).toBe(after);
+    }
+  });
+
+  it("gives up when the texts have too little in common", () => {
+    const lines = (word: string, n: number) => Array.from({ length: n }, (_, i) => `${word}${i}\n`).join("");
+    expect(lineChanges(lines("a", 501), lines("b", 500))).toBeNull();
+    expect(lineChanges(lines("a", 500), lines("b", 500))).toHaveLength(1);
+  });
+
+  it("handles a small change in a big file quickly", () => {
+    const lines = Array.from({ length: 50000 }, (_, i) => `line ${i % 100}\n`);
+    const before = lines.join("");
+    const after = ["new\n", ...lines, "end"].join("");
+    const start = performance.now();
+    expect(lineChanges(before, after)).toHaveLength(2);
+    expect(performance.now() - start).toBeLessThan(1000);
   });
 });
