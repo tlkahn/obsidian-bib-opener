@@ -359,6 +359,22 @@ describe("selection", () => {
     expect(editor.getText()).toHaveLength(synced.length + 1);
   });
 
+  it("keeps a selection when something is added right before or after it", () => {
+    editor.load("@book{a,\ntitle={Old}\n}\n");
+    editor.view.dispatch({ selection: { anchor: 9, head: 20 } });
+    editor.update("@book{a,\nyear={2026},\ntitle={Old},\n}\n");
+    const { from, to } = editor.view.state.selection.main;
+    expect(editor.view.state.sliceDoc(from, to)).toBe("title={Old}");
+  });
+
+  it("stays in its entry after a very large addition", () => {
+    const text = "@book{a,\ntitle={Old}\n}\n";
+    editor.load(text);
+    editor.view.dispatch({ selection: { anchor: 17 } });
+    editor.update(text + Array.from({ length: 334 }, (_, i) => `@book{b${i},\ntitle={New}\n}\n`).join(""));
+    expect(editor.view.state.selection.main.head).toBe(17);
+  });
+
   it("stays in its field when other parts of the line change", () => {
     editor.load("@book{a,title={ABC},year={2020}}");
     editor.view.dispatch({ selection: { anchor: 16 } });

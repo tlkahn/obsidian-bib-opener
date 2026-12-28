@@ -54,6 +54,27 @@ describe("lineChanges", () => {
     ]);
   });
 
+  it("keeps a word that got longer in its own entry", () => {
+    const after = "@book{a,title={Database}}\n@book{b,title={Data Structures}}\n";
+    expect(lineChanges("@book{a,title={Data}}\n", after)).toEqual([
+      { from: 19, to: 19, insert: "base" },
+      { from: 22, to: 22, insert: "@book{b,title={Data Structures}}\n" },
+    ]);
+  });
+
+  it("pairs lines by entry key and field name", () => {
+    expect(lineChanges("@book{a,title={A}}\n", "@book{a,title={Z}}\n@book{b,title={A}}\n")).toEqual([
+      { from: 15, to: 16, insert: "Z" },
+      { from: 19, to: 19, insert: "@book{b,title={A}}\n" },
+    ]);
+    expect(lineChanges(" title={Old},\n", " year={Old},\n title = {New},\n")).toEqual([
+      { from: 0, to: 0, insert: " year={Old},\n" },
+      { from: 6, to: 6, insert: " " },
+      { from: 7, to: 7, insert: " " },
+      { from: 8, to: 11, insert: "New" },
+    ]);
+  });
+
   it("returns no change for equal texts", () => {
     expect(lineChanges("a\nb", "a\nb")).toEqual([]);
   });
@@ -69,10 +90,14 @@ describe("lineChanges", () => {
     }
   });
 
-  it("gives up when the texts have too little in common", () => {
+  it("compares only start and end when the texts have too little in common", () => {
     const lines = (word: string, n: number) => Array.from({ length: n }, (_, i) => `${word}${i}\n`).join("");
-    expect(lineChanges(lines("a", 501), lines("b", 500))).toBeNull();
-    expect(lineChanges(lines("a", 500), lines("b", 500))).not.toBeNull();
+    const [head, tail] = ["@book{a,\n", "@book{z}\n"];
+    const before = head + lines("a", 501) + tail;
+    const changes = lineChanges(before, head + lines("b", 500) + tail);
+    expect(changes).toHaveLength(1);
+    expect(changes[0]!.from).toBeGreaterThanOrEqual(head.length);
+    expect(changes[0]!.to).toBeLessThanOrEqual(before.length - tail.length);
   });
 
   it("handles a small change in a big file quickly", () => {
