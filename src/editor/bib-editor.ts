@@ -20,6 +20,9 @@ const fromFile = Annotation.define<boolean>();
 export class BibEditor {
   readonly view: EditorView;
   private readonly history = new Compartment();
+  /** The text has been replaced since the user started to drag a part of it. */
+  private staleDrag = false;
+  private dragging = false;
 
   /** @param onChange called after every edit by the user, and not after `load` or `update` */
   constructor(
@@ -31,6 +34,7 @@ export class BibEditor {
 
   /** Show another file. Cursor and undo history start fresh. */
   load(content: string): void {
+    this.staleDrag = true;
     this.view.setState(this.createState(content));
   }
 
@@ -44,11 +48,14 @@ export class BibEditor {
     const { state } = this.view;
     const { doc } = state;
     const changes = state.changes(lineChanges(doc.toString(), text) ?? { from: 0, to: doc.length, insert: text });
-    // Further cursors could end up in other entries, where the user does not expect to type.
-    const main = EditorSelection.create([state.selection.main]);
+    this.staleDrag = true;
+    // Further cursors could end up in other entries, where the user does not expect to type. A selection
+    // could grow over new entries.
+    const { main } = state.selection;
+    const range = changes.touchesRange(main.from, main.to) ? EditorSelection.cursor(main.head) : main;
     this.view.dispatch({
       changes,
-      selection: mapSelection(main, changes),
+      selection: mapSelection(EditorSelection.create([range]), changes),
       effects: [setLineBreaks.of(breaks), this.history.reconfigure([])],
       annotations: fromFile.of(true),
     });
@@ -112,6 +119,22 @@ export class BibEditor {
         safeSelection,
         EditorView.lineWrapping,
         keymap.of([...closeBracketsKeymap, ...foldKeymap, ...searchKeymap, ...historyKeymap, ...defaultKeymap, indentWithTab]),
+        EditorView.domEventHandlers({
+          dragstart: () => {
+            this.dragging = true;
+            this.staleDrag = false;
+          },
+          dragend: () => {
+            this.dragging = false;
+          },
+          drop: (event) => {
+            // CodeMirror would delete the old place of the dragged text, and read files with a delay.
+            // Both could hit text that has arrived in the meantime.
+            const ignore = (this.dragging && this.staleDrag) || !!event.dataTransfer?.files.length;
+            if (ignore) event.preventDefault();
+            return ignore;
+          },
+        }),
         EditorView.updateListener.of((update) => {
           if (update.docChanged && !update.transactions.some((tr) => tr.annotation(fromFile))) this.onChange();
         }),

@@ -26,7 +26,7 @@ const ENTRY = /^@[\w-]+\s*[{(]/;
  * A line that starts a new entry even if the one above is still open. Wrapped values contain lines such as
  * "@smith (2020) shows". So with "(" or leading space, a key with "," or "=" has to follow.
  */
-const NEXT_ENTRY = /^(?:@[\w-]+\s*(?:\{|$)|\s*@[\w-]+\s*[{(]\s*(?:[^\s,={}()"#%]+\s*(?:[,=]|$)|$))/;
+export const NEXT_ENTRY = /^(?:@[\w-]+\s*(?:[{%]|$)|\s*@[\w-]+\s*[{(]\s*(?:[^\s,={}()"#%]+\s*(?:[,=]|$)|$))/;
 
 export const startState = (): State => ({ mode: "outside", type: "", close: "}", depth: 0 });
 
@@ -42,7 +42,7 @@ export function token(stream: StringStream, state: State): string | null {
     case "open":
       return open(stream, state);
     case "key":
-      if (stream.match(state.close === ")" ? /^[^\s,)]+/ : /^[^\s,}]+/)) return "labelName";
+      if (stream.match(state.close === ")" ? /^[^\s,)%][^\s,)]*/ : /^[^\s,}%][^\s,}]*/)) return "labelName";
       return separator(stream, state);
     case "field":
       if (stream.match(/^[^\s=,{}()"#%]+/)) return "propertyName";
@@ -75,7 +75,7 @@ function outside(stream: StringStream, state: State): string {
     return "comment";
   }
   const startsLine = stream.string.slice(0, stream.pos).trim() === "";
-  if (stream.match(ENTRY, false) || (startsLine && stream.match(/^@[\w-]+\s*$/, false))) {
+  if (stream.match(ENTRY, false) || (startsLine && stream.match(/^@[\w-]+\s*(?:%|$)/, false))) {
     stream.next();
     stream.eatWhile(/[\w-]/);
     state.type = stream.current().slice(1).toLowerCase();
@@ -88,6 +88,10 @@ function outside(stream: StringStream, state: State): string {
 }
 
 function open(stream: StringStream, state: State): string {
+  if (stream.peek() === "%") {
+    stream.skipToEnd();
+    return "comment";
+  }
   const bracket = stream.eat(/[{(]/);
   if (!bracket) {
     state.mode = "outside";

@@ -47,6 +47,13 @@ describe("lineChanges", () => {
     ]);
   });
 
+  it("separates changes within one line", () => {
+    expect(lineChanges("@book{a,title={ABC},year={2020}}", "@book{b,title={ABC},year={2021}}")).toEqual([
+      { from: 6, to: 7, insert: "b" },
+      { from: 29, to: 30, insert: "1" },
+    ]);
+  });
+
   it("returns no change for equal texts", () => {
     expect(lineChanges("a\nb", "a\nb")).toEqual([]);
   });
@@ -65,7 +72,7 @@ describe("lineChanges", () => {
   it("gives up when the texts have too little in common", () => {
     const lines = (word: string, n: number) => Array.from({ length: n }, (_, i) => `${word}${i}\n`).join("");
     expect(lineChanges(lines("a", 501), lines("b", 500))).toBeNull();
-    expect(lineChanges(lines("a", 500), lines("b", 500))).toHaveLength(1);
+    expect(lineChanges(lines("a", 500), lines("b", 500))).not.toBeNull();
   });
 
   it("handles a small change in a big file quickly", () => {

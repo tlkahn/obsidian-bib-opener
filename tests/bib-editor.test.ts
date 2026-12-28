@@ -1,5 +1,5 @@
 import { cursorLineEnd, deleteCharBackward, isolateHistory, redo, undo } from "@codemirror/commands";
-import { foldCode, foldedRanges } from "@codemirror/language";
+import { foldAll, foldCode, foldedRanges, foldEffect } from "@codemirror/language";
 import { selectNextOccurrence } from "@codemirror/search";
 import { EditorSelection } from "@codemirror/state";
 import { EditorView, runScopeHandlers } from "@codemirror/view";
@@ -195,6 +195,63 @@ describe("brackets and folding", () => {
     expect(foldedRanges(editor.view.state).size).toBe(0);
   });
 
+  describe("with folded entries", () => {
+    const text = "@misc{a,\n title={Alpha},\n year=2024\n}\n@misc{b,\n title={Beta},\n}\n";
+    const folds = () => foldedRanges(editor.view.state).size;
+    const press = (key: string, modifiers: KeyboardEventInit) =>
+      runScopeHandlers(editor.view, new KeyboardEvent("keydown", { key, ...modifiers }), "editor");
+
+    const foldFirst = (view: EditorView) => view.dispatch({ effects: foldEffect.of({ from: 8, to: text.indexOf("}\n@") }) });
+
+    it.each([foldFirst, foldAll])("the cursor moves out of the hidden text", (fold) => {
+      editor.load(text);
+      editor.view.dispatch({ selection: { anchor: 19 } });
+      fold(editor.view);
+      expect(folds()).toBeGreaterThan(0);
+      expect(editor.view.state.selection.main.head).toBe("@misc{a,".length);
+    });
+
+    it("a selection around a fold stays", () => {
+      editor.load(text);
+      editor.view.dispatch({ selection: { anchor: 0, head: text.length } });
+      foldAll(editor.view);
+      expect(editor.view.state.selection.main).toMatchObject({ from: 0, to: text.length });
+    });
+
+    it.each([
+      ["move down", "ArrowDown", { altKey: true }],
+      ["copy down", "ArrowDown", { altKey: true, shiftKey: true }],
+      ["copy up", "ArrowUp", { altKey: true, shiftKey: true }],
+    ])("%s first opens the fold", (_name, key, modifiers) => {
+      editor.load(text);
+      foldAll(editor.view);
+      press(key, modifiers);
+      expect(editor.getText()).toBe(text);
+      expect(folds()).toBe(1);
+      press(key, modifiers);
+      expect(editor.getText()).not.toBe(text);
+    });
+
+    it("moving a line across a fold first opens it", () => {
+      editor.load(`% x\n${text}`);
+      foldAll(editor.view);
+      press("ArrowDown", { altKey: true });
+      expect(editor.getText()).toBe(`% x\n${text}`);
+      expect(folds()).toBe(1);
+    });
+
+    it("replacing in all of them stays fast", () => {
+      editor.load(Array.from({ length: 800 }, (_, i) => `@misc{k${i},\n year=2023\n}\n`).join(""));
+      foldAll(editor.view);
+      expect(folds()).toBe(800);
+      const changes = [...editor.getText().matchAll(/2023/g)].map(({ index }) => ({ from: index, to: index + 4, insert: "2024" }));
+      const start = performance.now();
+      editor.view.dispatch({ changes });
+      expect(performance.now() - start).toBeLessThan(500);
+      expect(folds()).toBe(800);
+    });
+  });
+
   it("does not take a parenthesis in a value for a wrong bracket", () => {
     editor.load("@misc{k, note = {1) Read}}");
     editor.focus();
@@ -292,6 +349,32 @@ describe("selection", () => {
     expect(editor.getText()).toBe("X a\nbar c\n");
   });
 
+  it("does not grow over an entry that an external change adds", () => {
+    editor.load("@book{a,title={A}}\n");
+    editor.view.dispatch({ selection: { anchor: 15, head: 16 } });
+    const synced = "@book{a,title={Z}}\n@book{b,title={B}}\n";
+    editor.update(synced);
+    expect(editor.view.state.selection.main.empty).toBe(true);
+    editor.view.dispatch(editor.view.state.replaceSelection("X"));
+    expect(editor.getText()).toHaveLength(synced.length + 1);
+  });
+
+  it("stays in its field when other parts of the line change", () => {
+    editor.load("@book{a,title={ABC},year={2020}}");
+    editor.view.dispatch({ selection: { anchor: 16 } });
+    editor.update("@book{b,title={ABC},year={2021}}");
+    editor.view.dispatch(editor.view.state.replaceSelection("X"));
+    expect(editor.getText()).toBe("@book{b,title={AXBC},year={2021}}");
+  });
+
+  it("cannot be put inside a character by any command", () => {
+    editor.load("title={\u{20000}abc}");
+    editor.view.dispatch({ selection: { anchor: 8 } });
+    expect(editor.view.state.selection.main.head).toBe(9);
+    editor.view.dispatch({ selection: { anchor: 0, head: 8 } });
+    expect(editor.view.state.selection.main.to).toBe(9);
+  });
+
   it("never sits inside a character after an external change", () => {
     editor.load("title={\u{20000}abc}");
     editor.view.dispatch({ selection: { anchor: 10 } });
@@ -319,6 +402,43 @@ describe("selection", () => {
     editor.update("zero\none\ntwo\n");
     const { anchor, head } = editor.view.state.selection.main;
     expect([anchor, head]).toEqual([12, 9]);
+  });
+});
+
+describe("drag and drop", () => {
+  function fire(type: string, data: { text?: string; files?: File[] }) {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true });
+    const dataTransfer = { files: data.files ?? [], getData: () => data.text ?? "", setData: () => {}, clearData: () => {} };
+    Object.defineProperty(event, "dataTransfer", { value: dataTransfer });
+    editor.view.contentDOM.dispatchEvent(event);
+    return event;
+  }
+  beforeEach(() => {
+    editor.load("title={ABC}");
+    editor.view.dispatch({ selection: { anchor: 7, head: 10 } });
+    vi.spyOn(editor.view, "posAtCoords").mockReturnValue(0);
+  });
+
+  it("moves text", () => {
+    fire("dragstart", {});
+    fire("drop", { text: "ABC" });
+    expect(editor.getText()).toBe("ABCtitle={}");
+  });
+
+  it.each(["update", "load"] as const)("does nothing if the text was replaced by %s during the drag", (method) => {
+    fire("dragstart", {});
+    editor[method]("title={XYZ}");
+    expect(fire("drop", { text: "ABC" }).defaultPrevented).toBe(true);
+    expect(editor.getText()).toBe("title={XYZ}");
+    fire("dragend", {});
+    fire("drop", { text: "new " });
+    expect(editor.getText()).toBe("new title={XYZ}");
+  });
+
+  it("ignores files", async () => {
+    fire("drop", { files: [new File(["dropped"], "a.txt")] });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(editor.getText()).toBe("title={ABC}");
   });
 });
 
