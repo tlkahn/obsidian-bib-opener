@@ -1,5 +1,13 @@
 import { moveLineDown, moveLineUp } from "@codemirror/commands";
-import { EditorSelection, EditorState, type ChangeSet, type Extension, type SelectionRange, type Text } from "@codemirror/state";
+import {
+  EditorSelection,
+  EditorState,
+  findClusterBreak,
+  type ChangeSet,
+  type Extension,
+  type SelectionRange,
+  type Text,
+} from "@codemirror/state";
 import { keymap, type Command } from "@codemirror/view";
 
 /**
@@ -20,6 +28,16 @@ export function mapSelection(selection: EditorSelection, changes: ChangeSet): Ed
 /** Moves a position out of the middle of a character that is two units long, such as 𠀀. */
 function outOfCharacter(doc: Text, position: number): number {
   return /^[\uD800-\uDBFF][\uDC00-\uDFFF]$/.test(doc.sliceString(position - 1, position + 1)) ? position + 1 : position;
+}
+
+/** Moves the ends of a selection out of the middle of a letter with an accent, for example. */
+export function outOfLetters({ main }: EditorSelection, text: string): EditorSelection {
+  const outOfLetter = (position: number) => {
+    if (position === 0 || position === text.length) return position;
+    return Math.max(position, findClusterBreak(text, findClusterBreak(text, position, false)));
+  };
+  const [anchor, head] = [outOfLetter(main.anchor), outOfLetter(main.head)];
+  return anchor === main.anchor && head === main.head ? EditorSelection.single(anchor, head) : EditorSelection.single(head);
 }
 
 /** Moving lines throws if one of several ranges is already at the edge of the document. */

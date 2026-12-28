@@ -4,7 +4,7 @@ import { Annotation, Compartment, EditorSelection, EditorState, type ChangeSet }
 import { drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
 import { lineBreaks, readLineBreaks, setLineBreaks, writeLineBreaks } from "./line-breaks";
 import { literalSearch } from "./literal-search";
-import { mapSelection, safeSelection } from "./safe-selection";
+import { mapSelection, outOfLetters, safeSelection } from "./safe-selection";
 import { fieldFinder, lineChanges } from "./text-change";
 import { obsidianTheme } from "./theme";
 
@@ -66,7 +66,7 @@ export class BibEditor {
     this.staleDrag = true;
     this.view.dispatch({
       changes,
-      selection: selectionAfterUpdate(state, changes, text),
+      selection: outOfLetters(selectionAfterUpdate(state, changes, text), text),
       effects: [setLineBreaks.of(breaks), this.history.reconfigure([])],
       annotations: fromFile.of(true),
     });

@@ -266,6 +266,11 @@ describe("fieldFinder", () => {
     expect(follow("@book{a,x={Smith, John and Sm|ith, Jane}}", "@book{a,x={Smith, Jane}}")).toBe("@book{a,x={Sm|ith, Jane}}");
   });
 
+  it("finds a comment again when its indentation changes", () => {
+    expect(follow("@book{a,\n    % o|ne\n x=1}", "@book{a,y=1,\n % one\n x=1}")).toBe("@book{a,y=1,\n % o|ne\n x=1}");
+    expect(follow("@book{a}\n |   % one\n", "@book{b}\n@book{a}\n % one\n")).toBe("@book{b}\n@book{a}\n| % one\n");
+  });
+
   it("stays in a comment between entries", () => {
     const [a, b, c] = ["@book{a,x={A}}\n", "@book{b,x={B}}\n", "@book{c,x={C}}\n"];
     expect(follow(`${a}% work| on b\n${b}`, `${a}${c}% work on b\n${b}`)).toBe(`${a}${c}% work| on b\n${b}`);

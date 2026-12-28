@@ -85,6 +85,11 @@ interface Part extends Range {
   name: string;
 }
 
+/** A comment, named by its text. It starts with its indentation if it has a line of its own. */
+interface Comment extends Part {
+  indentation: number;
+}
+
 interface Field extends Part {
   /** The position behind the equals sign. */
   start?: number;
@@ -100,8 +105,8 @@ interface Entry extends Part {
   key: string;
   /** The start of the entry has no name. The text behind its closing bracket is called "}". */
   fields: Field[];
-  /** Comments between and behind the fields, named by their text. */
-  comments: Part[];
+  /** Comments between and behind the fields. */
+  comments: Comment[];
 }
 
 /**
@@ -165,8 +170,10 @@ function readEntries(text: string): Entry[] {
       if (depth > 0 || isQuoted || isComment) continue;
       const lineEnd = text.indexOf("\n", index);
       tokens.lastIndex = lineEnd < 0 ? text.length : lineEnd;
-      const comment = { name: text.slice(index, tokens.lastIndex), from: index, to: tokens.lastIndex };
-      if (close) entries[entries.length - 1]?.comments.push(comment);
+      if (!close) continue;
+      const from = startOfLine(text, index) ?? index;
+      const name = text.slice(index, tokens.lastIndex);
+      entries[entries.length - 1]?.comments.push({ name, from, to: tokens.lastIndex, indentation: index - from });
     } else if (!close) continue;
     else if (found === "{") {
       if (depth === 0 && !isQuoted) field.value ??= { from: index + 1 };
@@ -238,12 +245,16 @@ function startOfLine(text: string, position: number): number | null {
 }
 
 /** The lines between the entries, named by their text. Empty lines, and text right behind an entry, do not count. */
-function linesBetween(text: string, entries: Entry[]): Part[] {
+function linesBetween(text: string, entries: Entry[]): Comment[] {
   return entries.flatMap(({ fields }, i) => {
     const rest = i === 0 ? fields[0] : fields.find(({ name }) => name === "}");
     if (!rest) return [];
     const lines = [...text.slice(rest.from, rest.to).matchAll(/[^\n]+/g)].filter(({ 0: line }) => line.trim());
-    const parts = lines.map(({ 0: name, index }) => ({ name, from: rest.from + index, to: rest.from + index + name.length }));
+    const parts = lines.map(({ 0: line, index }) => {
+      const name = line.trimStart();
+      const from = rest.from + index;
+      return { name, from, to: from + line.length, indentation: line.length - name.length };
+    });
     return i === 0 ? parts : parts.filter(({ from }) => from > rest.from);
   });
 }
@@ -297,12 +308,15 @@ function positionFinder(before: string, after: string) {
   const [linesA, linesB] = [linesBetween(before, entriesA), linesBetween(after, entriesB)];
 
   /** Finds a comment by its text. */
-  const inSameText = (a: Part[], b: Part[], position: number, isEnd: boolean): Found | null => {
-    const partA = partAt(a, position, isEnd);
+  const inSameText = (a: Comment[], b: Comment[], position: number, isEnd: boolean): Found | null => {
+    // The line break belongs to a selection that ends with it.
+    const partA = a.find(({ from, to }) => (isEnd ? from < position && position <= to + 1 : from <= position && position <= to));
     const partB = partA && samePart(a, b, partA);
-    // The end of a selection right in front of a comment belongs to the text above it.
-    if (!partB || (isEnd && position === partA.from)) return null;
-    return { position: partB.from + position - partA.from, isSameField: true, texts: [partA.name, partB.name], whole: [partA, partB] };
+    if (!partB) return null;
+    const inText = position - partA.from - partA.indentation;
+    const last = after[partB.to] === "\n" ? partB.to + 1 : partB.to;
+    const found = Math.min(partB.from + Math.max(partB.indentation + inText, 0), last);
+    return { position: found, isSameField: true, texts: [partA.name, partB.name], whole: [partA, partB] };
   };
 
   return (position: number, side?: Side): Found | null => {
@@ -382,8 +396,8 @@ function fieldChanges(a: string[], b: string[]): TextChange[] {
   return changesBetween(a, b, pairs, wordChanges, wordChanges);
 }
 
-const WORDS = /(?:(?![\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}])[\p{L}\p{N}])+|\s+|./gu;
-const IN_WORD = /^(?:(?![\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}])[\p{L}\p{N}]){2}$/u;
+const WORDS = /(?:(?![\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}])[\p{L}\p{M}\p{N}])+|\s+|./gu;
+const IN_WORD = /^(?:(?![\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}])[\p{L}\p{M}\p{N}]){2}$/u;
 
 /** Compares two texts word by word, so that the cursor stays in the part it was in. */
 function wordChanges(before: string, after: string): TextChange[] {

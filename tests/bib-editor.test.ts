@@ -327,6 +327,32 @@ describe("selection", () => {
     expect([editor.view.state.selection.main.from, editor.view.state.selection.main.to]).toEqual([19, 22]);
   });
 
+  it.each([
+    ["@book{a,\n% title={Old},\nyear=2024\n}", "% title={Old},\n", "@book{a,\nauthor={Ann},\n% title={Old},\nyear=2024\n}"],
+    ["@book{a,\n  % one\n  % two\n x=1\n}", "  % one\n  % two\n", "@book{a,\n y=1,\n  % one\n  % two\n x=1\n}"],
+    ["@book{a}\n % one\n@book{b}\n", " % one\n", "@book{a}\n@book{c}\n % one\n@book{b}\n"],
+  ])("keeps selected comment lines whole: %j", (before, selected, after) => {
+    editor.load(before);
+    const anchor = before.indexOf(selected);
+    editor.view.dispatch({ selection: { anchor, head: anchor + selected.length } });
+    editor.update(after);
+    const { from, to } = editor.view.state.selection.main;
+    expect([from, to]).toEqual([after.indexOf(selected), after.indexOf(selected) + selected.length]);
+  });
+
+  it("does not split a letter from its accent", () => {
+    const after = "@book{a,author={Rene\u0301 Smith}}";
+    editor.load("@book{a,author={Rene Smith}}");
+    editor.view.dispatch({ selection: { anchor: 20 } });
+    editor.update(after);
+    expect(editor.view.state.selection.main.head).toBe(21);
+    editor.load("@book{a,author={Rene Smith}}");
+    editor.view.dispatch({ selection: { anchor: 16, head: 20 } });
+    editor.update(after);
+    expect(editor.view.state.selection.main.empty).toBe(true);
+    expect([16, 21]).toContain(editor.view.state.selection.main.head);
+  });
+
   it("stays below the last entry when the entry gets a field", () => {
     editor.load("@book{a,title={Old}}\n");
     editor.view.dispatch({ selection: { anchor: 21 } });
