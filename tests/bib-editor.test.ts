@@ -1,5 +1,5 @@
 import { cursorLineEnd, deleteCharBackward, deleteCharForward, isolateHistory, redo, undo } from "@codemirror/commands";
-import { foldAll, foldCode, foldedRanges, foldEffect } from "@codemirror/language";
+import { foldAll, foldCode, foldedRanges, foldEffect, syntaxTree } from "@codemirror/language";
 import { selectNextOccurrence } from "@codemirror/search";
 import { EditorSelection } from "@codemirror/state";
 import { EditorView, runScopeHandlers } from "@codemirror/view";
@@ -315,6 +315,19 @@ describe("brackets and folding", () => {
       editor.view.dispatch({ selection: { anchor: 0, head: short.length - 1 } });
       deleteCharBackward(editor.view);
       expect(editor.getText()).toBe("\n");
+    });
+
+    it("checks the fold of an unfinished block again when text is added below", () => {
+      const start = "@comment{\n@misc{first, year=2023}\n";
+      editor.load(start);
+      foldAll(editor.view);
+      expect(folds()).toBe(1);
+      const whole = `${start}@misc{second, year=2024}\n% }\n`;
+      editor.update(whole);
+      foldAll(editor.view);
+      expect(folds()).toBe(1);
+      editor.update(`%${whole.slice(1)}`);
+      expect(folds()).toBe(0);
     });
 
     it("opens a fold whose first line has become part of a value", () => {
@@ -657,6 +670,30 @@ it("ignores pasted files, but not pasted text", () => {
   expect(editor.getText()).toBe("title={Old}");
   paste("New");
   expect(editor.getText()).toBe("title={New}");
+});
+
+it("does not mark a bracket as unpaired before the whole text has been read", () => {
+  const marks = () => [...document.querySelectorAll(".cm-nonmatchingBracket, .cm-matchingBracket")].map((mark) => mark.className);
+  const long = `@misc{k,\n abstract={${"a".repeat(3500)}}\n}\n`;
+  editor.load(long);
+  expect(syntaxTree(editor.view.state).length).toBeLessThan(long.length);
+  editor.view.dispatch({ selection: { anchor: 6 } });
+  expect(marks()).toEqual([]);
+  editor.load("@misc{k,\n x={a}\n");
+  editor.view.dispatch({ selection: { anchor: 6 } });
+  expect(marks()).toEqual(["cm-nonmatchingBracket"]);
+  editor.load("@misc{k}\n");
+  editor.view.dispatch({ selection: { anchor: 6 } });
+  expect(marks()).toEqual(["cm-matchingBracket", "cm-matchingBracket"]);
+});
+
+it("closes a brace that is typed before a comma", () => {
+  editor.load("@misc{k, title=, year=2024}");
+  editor.view.dispatch({ selection: { anchor: 15 } });
+  const handled = editor.view.state.facet(EditorView.inputHandler).some((handle) => handle(editor.view, 15, 15, "{", () => null!));
+  expect(handled).toBe(true);
+  expect(editor.getText()).toBe("@misc{k, title={}, year=2024}");
+  expect(editor.view.state.selection.main.head).toBe(16);
 });
 
 describe("drag and drop", () => {

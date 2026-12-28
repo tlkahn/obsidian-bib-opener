@@ -185,6 +185,6 @@ export const bibtexLanguage = StreamLanguage.define<State>({
   token,
   languageData: {
     // No quotes: closing them by itself would damage \"o.
-    closeBrackets: { brackets: ["{", "("] },
+    closeBrackets: { brackets: ["{", "("], before: ")]}:;>," },
   },
 });

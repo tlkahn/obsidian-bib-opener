@@ -69,8 +69,10 @@ const openWrongFolds = EditorState.transactionExtender.of((transaction) => {
       const line = newDoc.lineAt(from);
       while (next < changed.length && changed[next]!.to < line.from) next++;
       const isTouched = next < changed.length && changed[next]!.from <= to;
+      // Text far below can belong to an entry that is not closed yet.
+      const isFinished = /[})]/.test(newDoc.sliceString(to, to + 1));
       // A change far above can put the first line into a comment block or a value.
-      if (!isTouched && canStartFold(newDoc, line)) return;
+      if (!isTouched && isFinished && canStartFold(newDoc, line)) return;
       const current = entryFoldRange(newDoc, line.from);
       if (current?.from !== from || current.to !== to) wrong.push({ from, to });
     });
@@ -113,7 +115,7 @@ const keepCursorVisible = EditorState.transactionFilter.of((transaction) => {
 });
 
 function unfoldAll(folds: { from: number; to: number }[]): StateEffect<unknown>[] {
-  return [...new Map(folds.map((fold) => [fold.from, fold])).values()].map((fold) => unfoldEffect.of(fold));
+  return [...new Map(folds.map((fold) => [`${fold.from}-${fold.to}`, fold])).values()].map((fold) => unfoldEffect.of(fold));
 }
 
 /**
