@@ -1,0 +1,10 @@
+{
+  "id": "bib-opener",
+  "name": "Bib Opener",
+  "version": "0.1.0",
+  "minAppVersion": "1.12.0",
+  "description": "Open and edit BibTeX (.bib) files in a normal tab.",
+  "author": "tlkahn",
+  "authorUrl": "https://github.com/tlkahn",
+  "isDesktopOnly": false
+}
