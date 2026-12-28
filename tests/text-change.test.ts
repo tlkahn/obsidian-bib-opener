@@ -119,7 +119,7 @@ describe("lineChanges", () => {
 describe("fieldFinder", () => {
   const follow = (before: string, after: string) => {
     const position = before.indexOf("|");
-    const found = fieldFinder(before.replace("|", ""), after)(position);
+    const found = fieldFinder(before.replace("|", ""), after).cursor(position);
     return found?.isSameField ? `${after.slice(0, found.position)}|${after.slice(found.position)}` : null;
   };
 
@@ -172,16 +172,133 @@ describe("fieldFinder", () => {
 
   it("stays in the value when all of it is new", () => {
     const after = '@book{a,\n  year = ","\n}\n';
-    const found = fieldFinder('@book{a,year = "{\\"} title = 100 year=2024"}\n', after)(26);
+    const found = fieldFinder('@book{a,year = "{\\"} title = 100 year=2024"}\n', after).cursor(26);
     const value = after.indexOf('","') + 1;
     expect([value, value + 1]).toContain(found?.position);
   });
 
+  it("tells keys with different case apart, but not types and field names", () => {
+    const [a, b] = ["@book{a,year=20|24}\n", "@book{A,year=2024}\n"];
+    expect(follow(a + b, b + a.replace("|", ""))).toBe(b + a);
+    expect(follow(a, "@Book{a,Year=2024}\n")).toBe("@Book{a,Year=20|24}\n");
+  });
+
+  it("finds an entry with a new type by its key", () => {
+    expect(follow("@misc{a,x=|1}\n@book{b,x=1}\n", "@book{b,x=1}\n@book{a,x=1}\n")).toBe("@book{b,x=1}\n@book{a,x=|1}\n");
+    expect(follow("@misc{a,x=1}\n@book{a,x=|1}\n", "@book{a,x=1}\n@misc{a,x=1}\n")).toBe("@book{a,x=|1}\n@misc{a,x=1}\n");
+    expect(follow("@string{a = {|1}}\n@book{a,x=1}\n", "@book{a,x=1}\n@string{a = {1}}\n")).toBe("@book{a,x=1}\n@string{a = {|1}}\n");
+  });
+
+  it.each([
+    ["a field", "@book{a,\n% year={2020},\n year={20|24}\n}"],
+    ["a bracket", "@book{a,\n% }\n year={20|24}\n}"],
+    ["a comment before the key", "@book{% @book{a, x\n a, year={20|24}\n}"],
+    ["an entry", "% @book{a,\n%  year={2024}\n% }\n@book{a,\n year={20|24}\n}"],
+    ["an entry in a comment block", "@comment{\n@book{a,\n year={2024}\n}\n}\n@book{a,\n year={20|24}\n}"],
+  ])("skips %s that is commented out", (_name, after) => {
+    expect(follow("@book{a,\n year={20|24}\n}", after.replace("|", ""))).toBe(after);
+  });
+
+  it("does not take a percent sign in a value for a comment", () => {
+    const [before, after] = ["@book{a,x={5 % of},y={20|24}}", '@book{a,z=1,x="5 % of",y={20|24}}'];
+    expect(follow(before, after.replace("|", ""))).toBe(after);
+  });
+
+  it("does not take a mention in a wrapped value for an entry", () => {
+    const note = "note={See\n@smith (2020), and\n @jones(2021)}";
+    const before = `@book{a,${note},year={|2024}}\n@book{b,year={2024}}`;
+    const after = `@book{a,year={|2024}}\n@book{b,${note},year={2024}}`;
+    expect(follow(before, after.replace("|", ""))).toBe(after);
+    // An entry without a closing bracket still ends where the next one starts.
+    expect(follow("@book{a,x={1\n@book{b,y=|1}", "@book{c}\n@book{a,x={1\n@book{b,y=1}")).toBe("@book{c}\n@book{a,x={1\n@book{b,y=|1}");
+  });
+
+  it("knows an entry with a comment in front of its bracket", () => {
+    const [a, b] = ["@book % {sources\n{a,\n year={20|24}\n}\n", "@book % {sources\n{b,\n year={2024}\n}\n"];
+    expect(follow(a + b, b + a.replace("|", ""))).toBe(b + a);
+  });
+
+  it("stays in a comment inside an entry", () => {
+    const entry = (key: string, field = "") => `@book{${key},\n title={A},\n${field} % year={2024}\n year={2025}\n}\n`;
+    const [before, after] = [entry("a") + entry("b"), entry("b") + entry("a", " author={Dan},\n")];
+    const place = after.lastIndexOf("2024");
+    expect(follow(before.replace("2024", "|2024"), after)).toBe(`${after.slice(0, place)}|${after.slice(place)}`);
+  });
+
+  it("follows the whole old value if it is still there once", () => {
+    expect(follow("@book{a,x={Jo|hn Smith}}", "@book{a,x={John Brown and John Smith}}")).toBe("@book{a,x={John Brown and Jo|hn Smith}}");
+    expect(follow("@book{a,x={中国|文学史}}", "@book{a,x={新编中国文学史纲要}}")).toBe("@book{a,x={新编中国|文学史纲要}}");
+    expect(follow("@book{a,x={中国|文学史}}", "@book{a,x={新编中国现代文学史}}")).toBe("@book{a,x={新编中国|现代文学史}}");
+  });
+
+  it("keeps the indentation with its field", () => {
+    expect(follow("@book{a,\n | x={1},\n  y={2},\n}", "@book{a,\n  y={2},\n  x={1},\n}")).toBe("@book{a,\n  y={2},\n | x={1},\n}");
+  });
+
+  it("knows a field with a comment in front of the equals sign", () => {
+    const entry = (extra: string) => `@book{a,\n x={A},\n${extra} year % a=b\n ={20|24},\n month % c\n = 5\n}`;
+    expect(follow(entry(""), entry(" y={B},\n").replace("|", ""))).toBe(entry(" y={B},\n"));
+    expect(follow("@book{a,m % a=b\n = 1|2 % c\n}", "@book{a,z=1,m={12}}")).toBe("@book{a,z=1,m={1|2}}");
+  });
+
+  it("is fast with many percent signs in one line", () => {
+    const text = `@book{a,url={${"%20".repeat(30000)}}}\n`;
+    const start = performance.now();
+    fieldFinder(text, `${text}@book{b}`).cursor(20);
+    expect(performance.now() - start).toBeLessThan(300);
+  });
+
+  it("tells keys with equals signs apart", () => {
+    const [a, b] = ["@book{ref?id=1,year={20|24}}\n", "@book{ref?id=2,year={2024}}\n"];
+    expect(follow(a + b, b + a.replace("|", ""))).toBe(b + a);
+    expect(follow('@string{a="x|"}\n@string{b="x"}\n', '@string{b="x"}\n@string{a = "x"}\n')).toBe('@string{b="x"}\n@string{a = "x|"}\n');
+  });
+
+  it("knows all characters of field names", () => {
+    expect(follow("@book{a,author+an={1=|x},editor+an={1=x}}", "@book{a,editor+an={1=x},author+an={1=x}}")).toBe(
+      "@book{a,editor+an={1=x},author+an={1=|x}}",
+    );
+    expect(follow("@book{a,x.é:1=|5,y.é:1=5}", "@book{a,y.é:1=5,x.é:1=5}")).toBe("@book{a,y.é:1=5,x.é:1=|5}");
+  });
+
+  it("follows the new value if it is a part of the old one", () => {
+    expect(follow("@book{a,x={Smith, John and Smith, |Jane}}", "@book{a,x={Smith, Jane}}")).toBe("@book{a,x={Smith, |Jane}}");
+    expect(follow("@book{a,x={Smith, John and Sm|ith, Jane}}", "@book{a,x={Smith, Jane}}")).toBe("@book{a,x={Sm|ith, Jane}}");
+  });
+
+  it("finds a comment again when its indentation changes", () => {
+    expect(follow("@book{a,\n    % o|ne\n x=1}", "@book{a,y=1,\n % one\n x=1}")).toBe("@book{a,y=1,\n % o|ne\n x=1}");
+    expect(follow("@book{a}\n |   % one\n", "@book{b}\n@book{a}\n % one\n")).toBe("@book{b}\n@book{a}\n| % one\n");
+  });
+
+  it("stays in a comment between entries", () => {
+    const [a, b, c] = ["@book{a,x={A}}\n", "@book{b,x={B}}\n", "@book{c,x={C}}\n"];
+    expect(follow(`${a}% work| on b\n${b}`, `${a}${c}% work on b\n${b}`)).toBe(`${a}${c}% work| on b\n${b}`);
+    expect(follow(`${a}% work on b|\n${b}`, `% work on b\n${b}${a}`)).toBe(`% work on b|\n${b}${a}`);
+    expect(follow(`% to|p\n${a}`, `${b}% top\n${a}`)).toBe(`${b}% to|p\n${a}`);
+  });
+
+  it("stays in its part of a joined value", () => {
+    expect(follow("@book{a,month=j|an}", "@book{a,month=jan # {--} # feb}")).toBe("@book{a,month=j|an # {--} # feb}");
+    expect(follow('@book{a,month=jan # "--" # f|eb}', '@book{a,\n month = jan # "--" # feb\n}')).toBe('@book{a,\n month = jan # "--" # f|eb\n}');
+  });
+
+  it("stays in a number that gets braces or loses them", () => {
+    expect(follow("@book{a,year=20|24}", "@book{a,year={2025}}")).toBe("@book{a,year={20|25}}");
+    expect(follow("@book{a,year={20|24}, % \"new\"\n x=1}", "@book{a,\n year = 2025,\n x=1}")).toBe("@book{a,\n year = 20|25,\n x=1}");
+  });
+
   it("stays in the entry if the field is gone", () => {
     const [before, after] = ["@book{a,\n year={2024}\n}\n", "@book{a,\n date={2024}\n}\n@book{b,\n year={2024}\n}\n"];
-    const found = fieldFinder(before, after)(before.indexOf("2024"));
+    const found = fieldFinder(before, after).cursor(before.indexOf("2024"));
     expect(found?.isSameField).toBe(false);
     expect(found?.position).toBeLessThan(after.indexOf("@book{b"));
+  });
+
+  it("does not go behind the entry if the field is gone", () => {
+    const after = "@misc{a,date = {2025},year = {2023}}\n% @book{b,\n%  n = {1}\n% }\n";
+    const found = fieldFinder("@misc{a,\n  title = 2025,\n  year = 2023\n}\n", after).cursor(20);
+    expect(found?.position).toBeLessThanOrEqual(after.indexOf("}\n%"));
   });
 
   it("knows the text above the first entry", () => {

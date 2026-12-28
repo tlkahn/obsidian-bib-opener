@@ -1,5 +1,13 @@
 import { moveLineDown, moveLineUp } from "@codemirror/commands";
-import { EditorSelection, EditorState, type ChangeSet, type Extension, type Text } from "@codemirror/state";
+import {
+  EditorSelection,
+  EditorState,
+  findClusterBreak,
+  type ChangeSet,
+  type Extension,
+  type SelectionRange,
+  type Text,
+} from "@codemirror/state";
 import { keymap, type Command } from "@codemirror/view";
 
 /**
@@ -22,12 +30,24 @@ function outOfCharacter(doc: Text, position: number): number {
   return /^[\uD800-\uDBFF][\uDC00-\uDFFF]$/.test(doc.sliceString(position - 1, position + 1)) ? position + 1 : position;
 }
 
+/** Moves the ends of a selection out of the middle of a letter with an accent, for example. */
+export function outOfLetters({ main }: EditorSelection, text: string): EditorSelection {
+  const outOfLetter = (position: number) => {
+    if (position === 0 || position === text.length) return position;
+    return Math.max(position, findClusterBreak(text, findClusterBreak(text, position, false)));
+  };
+  const [anchor, head] = [outOfLetter(main.anchor), outOfLetter(main.head)];
+  return anchor === main.anchor && head === main.head ? EditorSelection.single(anchor, head) : EditorSelection.single(head);
+}
+
 /** Moving lines throws if one of several ranges is already at the edge of the document. */
 function unlessAtEdge(command: Command, edge: (state: EditorState) => number): Command {
   return (view) => {
     const { doc, selection } = view.state;
     const line = edge(view.state);
-    const blocked = selection.ranges.some(({ from, to }) => doc.lineAt(from).number <= line && line <= doc.lineAt(to).number);
+    // The line break at the end of a range belongs to the line above, as in the commands.
+    const lastLine = ({ from, to }: SelectionRange) => doc.lineAt(from < to && doc.lineAt(to).from === to ? to - 1 : to).number;
+    const blocked = selection.ranges.some((range) => doc.lineAt(range.from).number <= line && line <= lastLine(range));
     return selection.ranges.length > 1 && blocked ? true : command(view);
   };
 }

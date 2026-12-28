@@ -76,19 +76,48 @@ function singleChange(before: string, after: string): TextChange[] {
 
 const shifted = ({ from, to, insert }: TextChange, by: number): TextChange => ({ from: from + by, to: to + by, insert });
 
-interface Part {
-  name: string;
+interface Range {
   from: number;
   to: number;
 }
 
-interface Entry extends Part {
-  /** The start of the entry has no name. The text behind its closing bracket is called "}". */
-  fields: Part[];
+interface Part extends Range {
+  name: string;
 }
 
-/** The start of an entry with its key, a word that can be the name of a field, or a character that opens or closes. */
-const TOKEN = /(@[\p{L}\p{M}\p{N}_-]+\s*(?:\{\s*(?!")[^\s,{}=]*|\(\s*(?!")[^\s,{}=)]*|[{(]))|[\p{L}\p{M}\p{N}_-]+\s*(=)?|[{}()"]/gu;
+/** A comment, named by its text, and by its field if it is in the same line. It starts with its indentation if it has a line of its own. */
+interface Comment extends Part {
+  indentation: number;
+}
+
+interface Field extends Part {
+  /** The position behind the equals sign. */
+  start?: number;
+  /** Where the last part of the value ends. A comma and comments can follow. */
+  end?: number;
+  /** Where the text between the first and the last brace or quote is. */
+  value?: { from: number; to?: number };
+  /** Whether the value has several parts, as in: jan # "--" # feb */
+  isJoined?: boolean;
+}
+
+interface Entry extends Part {
+  key: string;
+  /** The start of the entry has no name. The text behind its closing bracket is called "}". */
+  fields: Field[];
+  /** Comments between and behind the fields. */
+  comments: Comment[];
+}
+
+/**
+ * The start of an entry with its key, a comment, a word that can be the name of a field, or a character that
+ * opens or closes. Comments are possible before the bracket
+ * and before the key too.
+ */
+const TOKEN =
+  /(@([\p{L}\p{M}\p{N}_-]+)(?:\s|%[^\n]*\n)*)([{(])(?:\s|%[^\n]*\n)*((?!["%])[^\s,{}]*)|([^\s"#%'(),={}@]+)|[{}()"#%]/gu;
+
+const EQUALS = /(?:\s|%[^\n]*\n)*=/y;
 
 /** The entries of a text, named by type and key, with their fields. The text above them is an entry without a name. */
 function readEntries(text: string): Entry[] {
@@ -97,48 +126,117 @@ function readEntries(text: string): Entry[] {
     const last = parts[parts.length - 1];
     if (last) last.to = to;
   };
-  let fields: Part[] = [];
-  const startEntry = (name: string, from: number) => {
+  let field: Field = { name: "", from: 0, to: text.length };
+  const startEntry = (type: string, key: string, from: number) => {
     endLast(entries, from);
-    endLast(fields, from);
-    fields = [{ name: "", from, to: text.length }];
-    entries.push({ name, from, to: text.length, fields });
+    field.to = from;
+    field = { name: "", from, to: text.length };
+    entries.push({ name: `${type}{${key}`, key, from, to: text.length, fields: [field], comments: [] });
   };
   const startField = (name: string, from: number, endOfLast = from) => {
-    endLast(fields, endOfLast);
-    fields.push({ name, from, to: text.length });
+    field.to = endOfLast;
+    field = { name, from, to: text.length };
+    entries[entries.length - 1]?.fields.push(field);
   };
 
-  startEntry("", 0);
+  startEntry("", "", 0);
   let close = ""; // The bracket that closes the current entry
+  let isComment = false;
   let depth = 0;
   let isQuoted = false;
   const tokens = new RegExp(TOKEN);
   for (let match = tokens.exec(text); match; match = tokens.exec(text)) {
-    const [found, header, equals] = match;
+    const [found, beforeBracket = "", type, open, keyWord = "", name] = match;
     const { index } = match;
-    if (header) {
+    if (type) {
       const lineStart = startOfLine(text, index);
-      if (close && lineStart === null) {
-        tokens.lastIndex = index + 1; // A part of a value. Its bracket still counts.
+      const closing = open === "{" ? "}" : ")";
+      const isCommentBlock = type.toLowerCase() === "comment";
+      // In @string{name = "..."}, the name takes the place of the key. Real keys can contain "=".
+      const [word = ""] = type.toLowerCase() === "string" ? keyWord.split("=") : [keyWord];
+      const key = isCommentBlock ? "" : (word.split(closing)[0] ?? "");
+      const keyEnd = index + found.length - keyWord.length + key.length;
+      // Entries without a closing bracket end where the next one starts. "@smith (2020)" is a part of a value.
+      const endsLast = !isComment && lineStart !== null && key !== "" && /^\s*[,=]/.test(text.slice(keyEnd, keyEnd + 100));
+      if (close && !endsLast) {
+        tokens.lastIndex = index + 1; // The bracket still counts.
         continue;
       }
-      startEntry(header.replace(/\s/g, "").toLowerCase(), lineStart ?? index);
-      close = header.includes("{") ? "}" : ")";
+      [isComment, close] = [isCommentBlock, closing];
+      tokens.lastIndex = isComment ? index + beforeBracket.length + 1 : keyEnd;
+      startEntry(type.toLowerCase(), key, lineStart ?? index);
       [depth, isQuoted] = [0, false];
+    } else if (found === "%") {
+      if (depth > 0 || isQuoted || isComment) continue;
+      const lineEnd = text.indexOf("\n", index);
+      tokens.lastIndex = lineEnd < 0 ? text.length : lineEnd;
+      if (!close) continue;
+      const lineStart = startOfLine(text, index);
+      const from = lineStart ?? index;
+      // Behind a field, the same comment can occur several times. There it belongs to its field.
+      const name = (lineStart === null ? `${field.name}\n` : "") + text.slice(index, tokens.lastIndex);
+      entries[entries.length - 1]?.comments.push({ name, from, to: tokens.lastIndex, indentation: index - from });
     } else if (!close) continue;
-    else if (found === "{") depth++;
-    else if (found === "}" && depth > 0) depth--;
-    else if (depth > 0) continue;
-    else if (found === '"') isQuoted = !isQuoted;
-    else if (isQuoted) continue;
-    else if (equals) startField(found.replace(/\s*=$/, "").toLowerCase(), index);
+    else if (found === "{") {
+      if (depth === 0 && !isQuoted) field.value ??= { from: index + 1 };
+      depth++;
+    } else if (found === "}" && depth > 0) {
+      depth--;
+      if (depth === 0 && !isQuoted) field.end = index + 1;
+      if (depth === 0 && !isQuoted && field.value) field.value.to = index;
+    } else if (depth > 0) continue;
+    else if (found === '"' && !isComment) {
+      isQuoted = !isQuoted;
+      field.end = index + 1;
+      if (isQuoted) field.value ??= { from: index + 1 };
+      else if (field.value) field.value.to = index;
+    } else if (isQuoted) continue;
+    else if (found === "#") field.isJoined = true;
+    else if (name) {
+      EQUALS.lastIndex = tokens.lastIndex;
+      if (isComment || !EQUALS.test(text)) {
+        field.end = tokens.lastIndex;
+        continue;
+      }
+      startField(name.toLowerCase(), startOfLine(text, index) ?? index);
+      field.start = tokens.lastIndex = EQUALS.lastIndex;
+    }
     else if (found === close) {
       startField("}", index + 1, index);
-      close = "";
+      [close, isComment] = ["", false];
     }
   }
   return entries;
+}
+
+/** The value of a field without its braces or quotes, or a single word without any. Null if it is neither. */
+function valueOf(text: string, { start, to, value, isJoined }: Field): Range | null {
+  if (isJoined || start === undefined) return null;
+  if (value) return value.to === undefined ? null : { from: value.from, to: value.to };
+  const bare = /^(\s*)([^\s"#%'(),={}@]+)\s*(?:[,%]|$)/u.exec(text.slice(start, to));
+  if (!bare) return null;
+  const from = start + bare[1]!.length;
+  return { from, to: from + bare[2]!.length };
+}
+
+/**
+ * The name, the value or the rest of a field, with the same part of the other field. They are compared
+ * separately, so that new quotes, braces or spaces make no difference, and a name is not found in a value.
+ */
+function sameZone(before: string, a: Field, after: string, b: Field, position: number, side?: Side): [Range, Range] {
+  const [valueA, valueB] = [valueOf(before, a), valueOf(after, b)];
+  const isSingle = valueA !== null && valueB !== null;
+  const cutsOf = ({ start, end = start }: Field, value: Range | null) => {
+    if (isSingle && value) return [value.from, value.to];
+    return start === undefined || end === undefined ? [] : [start, end];
+  };
+  const [cutsA, cutsB] = [cutsOf(a, valueA), cutsOf(b, valueB)];
+  if (cutsA.length !== cutsB.length) return [a, b];
+  // A cursor at an end of the value belongs to it, and an end of a selection to the selected text.
+  const isBehind = (cut: number, i: number) => cut < position || (cut === position && (side ? side === "start" : i === 0));
+  const zone = cutsA.filter(isBehind).length;
+  const zoneOf = ({ from, to }: Field, cuts: number[]) => ({ from: cuts[zone - 1] ?? from, to: cuts[zone] ?? to });
+  return [zoneOf(a, cutsA), zoneOf(b, cutsB)];
 }
 
 /** The start of the line if there are only spaces before the position, or else null. */
@@ -148,18 +246,36 @@ function startOfLine(text: string, position: number): number | null {
   return start === 0 || text[start - 1] === "\n" ? start : null;
 }
 
-/** The value of a field, without its braces or quotes. Null if it has none. */
-function valueOf(text: string, field: Part): Part | null {
-  const match = /^([^={"]*=\s*[{"])([^]*)[}"][^}"]*$/.exec(text.slice(field.from, field.to));
-  if (!match) return null;
-  const from = field.from + match[1]!.length;
-  return { name: "", from, to: from + match[2]!.length };
+/** The lines between the entries, named by their text. Empty lines, and text right behind an entry, do not count. */
+function linesBetween(text: string, entries: Entry[]): Comment[] {
+  return entries.flatMap(({ fields }, i) => {
+    const rest = i === 0 ? fields[0] : fields.find(({ name }) => name === "}");
+    if (!rest) return [];
+    const lines = [...text.slice(rest.from, rest.to).matchAll(/[^\n]+/g)].filter(({ 0: line }) => line.trim());
+    const parts = lines.map(({ 0: line, index }) => {
+      const name = line.trimStart();
+      const from = rest.from + index;
+      return { name, from, to: from + line.length, indentation: line.length - name.length };
+    });
+    return i === 0 ? parts : parts.filter(({ from }) => from > rest.from);
+  });
+}
+
+/** An entry without its closing bracket and the text behind it. */
+function withoutRest({ from, to, fields }: Entry): Range {
+  const rest = fields.find(({ name }) => name === "}");
+  return { from, to: rest ? rest.from - 1 : to };
 }
 
 /** The part with the same name and number, if there are as many of that name as before. */
-function samePart<T extends Part>(a: T[], b: T[], part: T): T | null {
-  const [sameA, sameB] = [a, b].map((parts) => parts.filter(({ name }) => name === part.name)) as [T[], T[]];
+function samePart<T extends Part>(a: T[], b: T[], part: T, nameOf: (part: T) => string = ({ name }) => name): T | null {
+  const [sameA, sameB] = [a, b].map((parts) => parts.filter((other) => nameOf(other) === nameOf(part))) as [T[], T[]];
   return sameA.length === sameB.length ? (sameB[sameA.indexOf(part)] ?? null) : null;
+}
+
+/** The same entry. Its type can have changed. */
+function sameEntry(a: Entry[], b: Entry[], entry: Entry): Entry | null {
+  return samePart(a, b, entry) ?? (entry.key ? samePart(a, b, entry, ({ key }) => key) : null);
 }
 
 /** The part with a position. Between two parts, the end of a selection belongs to the first one. */
@@ -168,28 +284,105 @@ function partAt<T extends Part>(parts: T[], position: number, isEnd: boolean): T
   return parts.find(isIn) ?? parts.find(({ from, to }) => from <= position && position <= to);
 }
 
+/** How often a text occurs in another one. */
+const countOf = (part: string, text: string) => text.split(part).length - 1;
+
+/** Which end of a selection a position is. */
+type Side = "start" | "end";
+
+interface Found {
+  position: number;
+  isSameField: boolean;
+  /** The old and the new text that the position was found in. */
+  texts: [string, string];
+  /** The whole old and new value, name or other zone of the field. */
+  whole: [Range, Range];
+}
+
 /**
  * Finds positions again by the key of their entry and the name of their field, wherever they are now and
  * however they are laid out. If only the field is missing, the position is a guess, but in the same entry.
  * The result is null if the entry is missing. Text added at the position goes behind it, except for the
  * start of a selection.
  */
-export function fieldFinder(before: string, after: string) {
+function positionFinder(before: string, after: string) {
   const [entriesA, entriesB] = [readEntries(before), readEntries(after)];
-  return (position: number, side?: "start" | "end"): { position: number; isSameField: boolean } | null => {
-    const entryA = partAt(entriesA, position, side === "end");
-    const entryB = entryA && samePart(entriesA, entriesB, entryA);
+  const [linesA, linesB] = [linesBetween(before, entriesA), linesBetween(after, entriesB)];
+
+  /** Finds a comment by its text. */
+  const inSameText = (a: Comment[], b: Comment[], position: number, isEnd: boolean): Found | null => {
+    // The line break belongs to a selection that ends with it.
+    const partA = a.find(({ from, to }) => (isEnd ? from < position && position <= to + 1 : from <= position && position <= to));
+    const partB = partA && samePart(a, b, partA);
+    if (!partB) return null;
+    const inText = position - partA.from - partA.indentation;
+    const last = after[partB.to] === "\n" ? partB.to + 1 : partB.to;
+    const found = Math.min(partB.from + Math.max(partB.indentation + inText, 0), last);
+    return { position: found, isSameField: true, texts: [partA.name, partB.name], whole: [partA, partB] };
+  };
+
+  return (position: number, side?: Side): Found | null => {
+    const isEnd = side === "end";
+    const inLine = inSameText(linesA, linesB, position, isEnd);
+    if (inLine) return inLine;
+    const entryA = partAt(entriesA, position, isEnd);
+    const entryB = entryA && sameEntry(entriesA, entriesB, entryA);
     if (!entryB) return null;
-    const fieldA = partAt(entryA.fields, position, side === "end");
+    const inComment = inSameText(entryA.comments, entryB.comments, position, isEnd);
+    if (inComment) return inComment;
+
+    const fieldA = partAt(entryA.fields, position, isEnd);
     const fieldB = fieldA && samePart(entryA.fields, entryB.fields, fieldA);
-    let [a, b]: [Part, Part] = fieldA && fieldB ? [fieldA, fieldB] : [entryA, entryB];
-    // From value to value, so that new quotes, braces or spaces around them make no difference.
-    const [valueA, valueB] = [valueOf(before, a), valueOf(after, b)];
-    if (fieldB && valueA && valueB && valueA.from <= position && position <= valueA.to) [a, b] = [valueA, valueB];
-    const compare = fieldB ? wordChanges : lineChanges;
-    const changes = ChangeSet.of(compare(before.slice(a.from, a.to), after.slice(b.from, b.to)), a.to - a.from);
+    let [a, b]: [Range, Range] = fieldA?.name === "}" ? [entryA, entryB] : [withoutRest(entryA), withoutRest(entryB)];
+    if (fieldA && fieldB) {
+      [a, b] = sameZone(before, fieldA, after, fieldB, position, side);
+    }
+    const whole: [Range, Range] = [a, b];
+    if (fieldB) {
+      // If one value is a part of the other one, only that part counts.
+      const [oldPart, newPart] = [partOf(before, a, after, b), partOf(after, b, before, a)];
+      if (newPart) b = newPart;
+      else if (oldPart && oldPart.from <= position && position <= oldPart.to) a = oldPart;
+    }
+    const texts: [string, string] = [before.slice(a.from, a.to), after.slice(b.from, b.to)];
+    const changes = ChangeSet.of(fieldB ? wordChanges(...texts) : lineChanges(...texts), a.to - a.from);
     const inPart = changes.mapPos(position - a.from, side === "start" ? 1 : -1);
-    return { position: b.from + inPart, isSameField: !!fieldB };
+    return { position: b.from + inPart, isSameField: !!fieldB, texts, whole };
+  };
+}
+
+/** Where the text of a range is in another range, if it is there exactly once and between words. */
+function partOf(text: string, range: Range, searched: string, part: Range): Range | null {
+  const [longer, value] = [text.slice(range.from, range.to), searched.slice(part.from, part.to)];
+  const start = longer.indexOf(value);
+  if (!value || start < 0 || longer.includes(value, start + 1)) return null;
+  if (isInWord(longer, start) || isInWord(longer, start + value.length)) return null;
+  return { from: range.from + start, to: range.from + start + value.length };
+}
+
+/** Finds a cursor or a selection again. A selection is null if it is not certain where its text is now. */
+export function fieldFinder(before: string, after: string) {
+  const find = positionFinder(before, after);
+  return {
+    cursor: find,
+    selection: (from: number, to: number): Range | null => {
+      const [start, end] = [find(from, "start"), find(to, "end")];
+      if (!start?.isSameField || !end?.isSameField) return null;
+      const selected = before.slice(from, to);
+      const [a, b] = start.whole;
+      if (a.from === end.whole[0].from && partOf(before, a, before, { from, to })) {
+        const only = partOf(after, b, before, { from, to });
+        if (only) return only;
+      }
+      if (after.slice(start.position, end.position) !== selected) return null;
+      // "Ann" is not the start of "Anna".
+      const isSplit = isInWord(after, start.position) !== isInWord(before, from) || isInWord(after, end.position) !== isInWord(before, to);
+      if (isSplit) return null;
+      const [old, now] = start.texts;
+      // The same first name twice, for example. Only in the same value it is clear which one it was.
+      const isClear = old === now || (countOf(selected, old) <= 1 && countOf(selected, now) <= 1);
+      return isClear ? { from: start.position, to: end.position } : null;
+    },
   };
 }
 
@@ -205,20 +398,24 @@ function fieldChanges(a: string[], b: string[]): TextChange[] {
   return changesBetween(a, b, pairs, wordChanges, wordChanges);
 }
 
+const WORDS = /(?:(?![\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}])[\p{L}\p{M}\p{N}])+|\s+|./gu;
+const IN_WORD = /^(?:(?![\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}])[\p{L}\p{M}\p{N}]){2}$/u;
+
 /** Compares two texts word by word, so that the cursor stays in the part it was in. */
 function wordChanges(before: string, after: string): TextChange[] {
   // The common start and end stay as they are. Otherwise a word that got longer could be found further on.
   const change = minimalChange(before, after);
   if (!change) return [];
   if (change.from === change.to || !change.insert) return [betweenWords(before, after, change)];
-  const words = (text: string) => text.match(/[\p{L}\p{N}]+|\s+|./gu) ?? [];
+  const words = (text: string) => text.match(WORDS) ?? [];
   const a = words(before.slice(change.from, change.to));
   const b = words(change.insert);
   const changes = changesBetween(a, b, commonUnits(a, b) ?? [], singleChange, () => []);
   return changes.map((inner) => shifted(inner, change.from));
 }
 
-const isInWord = (text: string, position: number) => /^[\p{L}\p{N}]{2}$/u.test(text.slice(position - 1, position + 1));
+/** Whether a position splits a word. Chinese and Japanese have no spaces, so there each character is a word. */
+const isInWord = (text: string, position: number) => IN_WORD.test(text.slice(Math.max(position - 1, 0), position + 1));
 
 /**
  * "title" and "titleaddon=x,title" start and end with the same word, so the added text could be "addon=x,title"

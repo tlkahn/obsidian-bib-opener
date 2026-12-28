@@ -574,6 +574,102 @@ describe("selection", () => {
     }
   });
 
+  it.each([
+    ["@book{a,author={John Smith}}", "John", "@book{a,author={John Brown and John Smith}}", 31],
+    ["@book{a,title={中国文学史}}", "文学", "@book{a,title={新编中国文学史纲要}}", 19],
+    ["@book{a,author={John Smith}}", "John", "@book{a,author={John Brown and Smith, John}}", null],
+    ["@book{a,author={Smith, John and Smith, Jane}}", "Smith, Jane", "@book{a,author={Smith, Jane}}", 16],
+    ["@book{a,author={Smith, John and Smith, Jane}}", "Smith, Jane", "@book{a,author={Smith, Jane and Smith, John}}", 16],
+    ["@book{a,author={Ann and Bob}}", "Ann", "@book{a,author={Anna and Bob}}", null],
+    ["@book{a,author={John Smith and John Brown}}", "John", "@book{a,author={John Brown and John Smith}}", null],
+    ["@book{a,author={John Smith and John Brown}}", "John", "@book{a,year=1,author={John Smith and John Brown}}", 23],
+  ])("keeps a selection only if it is clear which text it was: %s %s", (before, selected, after, expected) => {
+    editor.load(before);
+    const anchor = before.indexOf(selected);
+    editor.view.dispatch({ selection: { anchor, head: anchor + selected.length } });
+    editor.update(after);
+    const { empty, from } = editor.view.state.selection.main;
+    expect(empty ? null : from).toBe(expected);
+  });
+
+  it.each(["% note\n year={2025}\n}", "}\n% note\n"])("keeps a selected line above %j", (rest) => {
+    const start = "@book{a,\n title={A},\n";
+    editor.load(start + rest);
+    editor.view.dispatch({ selection: { anchor: 9, head: 21 } });
+    editor.update(`${start} author={B},\n${rest}`);
+    const { from, to } = editor.view.state.selection.main;
+    expect([from, to]).toEqual([9, 21]);
+  });
+
+  it.each([
+    ["@article{a,doi={10.1234/test}}", "doi", "@article{a,DOI={https://doi.org/10.1234/test}}", 11, 14],
+    ["@article{a,url=x # {y}}", "url", "@article{a,URL=x # {url y}}", 11, 14],
+    ["@article{a,note={A}, % A b\n x=1}", "b", "@article{a,NOTE={b}, % A c\n x=1}", 20, 28],
+    ["@book{a,title={A}}\n@book{b,title={B}}", "@book{a,title={A}}\n", "@book{b,title={B}}\n@book{a,title={A}}", 19, 37],
+  ])("does not move from name to value or to another entry: %j %j", (before, selected, after, from, to) => {
+    editor.load(before);
+    const anchor = before.indexOf(selected);
+    editor.view.dispatch({ selection: { anchor, head: anchor + selected.length } });
+    editor.update(after);
+    const { main } = editor.view.state.selection;
+    expect(main.empty).toBe(true);
+    expect(main.head).toBeGreaterThanOrEqual(from);
+    expect(main.head).toBeLessThanOrEqual(to);
+  });
+
+  it.each([
+    ["@book{a,month=jan # {--} # feb, % mar\n year=2024}", "mar", "@book{a,month=jan # {--} # mar, % feb\n year=2024}", 31, 37],
+    ["@book{a,month=jan # {--} # feb % mar\n}", "mar", "@book{a,month=jan # {--} # mar % feb\n}", 30, 36],
+  ])("does not move from a comment into a joined value: %j", (before, selected, after, from, to) => {
+    editor.load(before);
+    const anchor = before.indexOf(selected);
+    editor.view.dispatch({ selection: { anchor, head: anchor + selected.length } });
+    editor.update(after);
+    const { main } = editor.view.state.selection;
+    expect(main.empty).toBe(true);
+    expect(main.head).toBeGreaterThanOrEqual(from);
+    expect(main.head).toBeLessThanOrEqual(to);
+  });
+
+  it("keeps a selection that ends or starts where the value does", () => {
+    const [before, after] = ["@book{a,year=2024 , x=1}", "@book{a,year={2024} , x=1}"];
+    editor.load(before);
+    editor.view.dispatch({ selection: { anchor: 8, head: 13 } });
+    editor.update(after);
+    expect([editor.view.state.selection.main.from, editor.view.state.selection.main.to]).toEqual([8, 13]);
+    editor.load(before);
+    editor.view.dispatch({ selection: { anchor: 17, head: 20 } });
+    editor.update(after);
+    expect([editor.view.state.selection.main.from, editor.view.state.selection.main.to]).toEqual([19, 22]);
+  });
+
+  it.each([
+    ["@book{a,\n% title={Old},\nyear=2024\n}", "% title={Old},\n", "@book{a,\nauthor={Ann},\n% title={Old},\nyear=2024\n}"],
+    ["@book{a,\n  % one\n  % two\n x=1\n}", "  % one\n  % two\n", "@book{a,\n y=1,\n  % one\n  % two\n x=1\n}"],
+    ["@book{a}\n % one\n@book{b}\n", " % one\n", "@book{a}\n@book{c}\n % one\n@book{b}\n"],
+    ["@book{a,\nx={A}, % ok\ny={B}, % ok\nz={C},\n}", "y={B}, % ok\n", "@book{a,\ny={B}, % ok\nx={A}, % ok\nz={C},\n}"],
+  ])("keeps selected lines with comments whole: %j", (before, selected, after) => {
+    editor.load(before);
+    const anchor = before.indexOf(selected);
+    editor.view.dispatch({ selection: { anchor, head: anchor + selected.length } });
+    editor.update(after);
+    const { from, to } = editor.view.state.selection.main;
+    expect([from, to]).toEqual([after.indexOf(selected), after.indexOf(selected) + selected.length]);
+  });
+
+  it("does not split a letter from its accent", () => {
+    const after = "@book{a,author={Rene\u0301 Smith}}";
+    editor.load("@book{a,author={Rene Smith}}");
+    editor.view.dispatch({ selection: { anchor: 20 } });
+    editor.update(after);
+    expect(editor.view.state.selection.main.head).toBe(21);
+    editor.load("@book{a,author={Rene Smith}}");
+    editor.view.dispatch({ selection: { anchor: 16, head: 20 } });
+    editor.update(after);
+    expect(editor.view.state.selection.main.empty).toBe(true);
+    expect([16, 21]).toContain(editor.view.state.selection.main.head);
+  });
+
   it("stays below the last entry when the entry gets a field", () => {
     editor.load("@book{a,title={Old}}\n");
     editor.view.dispatch({ selection: { anchor: 21 } });
@@ -634,6 +730,13 @@ describe("selection", () => {
     editor.update("title={\u{20001}xyz}");
     editor.view.dispatch(editor.view.state.replaceSelection("X"));
     expect(editor.getText()).toContain("\u{20001}");
+  });
+
+  it("moves several lines down if the last line only touches the selection", () => {
+    editor.load("% a\nx\n% b\ny");
+    editor.view.dispatch({ selection: EditorSelection.create([EditorSelection.range(0, 4), EditorSelection.range(6, 10)]) });
+    runScopeHandlers(editor.view, new KeyboardEvent("keydown", { key: "ArrowDown", altKey: true }), "editor");
+    expect(editor.getText()).toBe("x\n% a\ny\n% b");
   });
 
   it.each([
@@ -758,6 +861,23 @@ describe("search panel", () => {
     fill("replace", "\\textit{Bar}");
     field("replaceAll").click();
     expect(editor.getText()).toBe("title={\\textit{Bar} \\textit{Bar}}");
+  });
+
+  it("uses pasted text at once, without a key press in the field", () => {
+    const paste = (name: string, value: string) => {
+      field(name).value = value;
+      field(name).dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertFromPaste" }));
+    };
+    editor.load("title={Old}, note={Other}");
+    editor.view.dispatch({ selection: { anchor: 7, head: 10 } });
+    editor.openSearch();
+    paste("replace", "New");
+    const enter = { key: "Enter", keyCode: 13, bubbles: true }; // CodeMirror looks at the code.
+    field("replace").dispatchEvent(new KeyboardEvent("keydown", enter));
+    expect(editor.getText()).toBe("title={New}, note={Other}");
+    paste("search", "Other");
+    field("replaceAll").click();
+    expect(editor.getText()).toBe("title={New}, note={New}");
   });
 
   it("finds a selected LaTeX command", () => {
