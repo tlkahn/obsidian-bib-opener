@@ -88,6 +88,8 @@ interface Part extends Range {
 interface Field extends Part {
   /** Where the text between the first and the last brace or quote is. */
   value?: { from: number; to?: number };
+  /** Whether the value has several parts, as in: jan # "--" # feb */
+  isJoined?: boolean;
 }
 
 interface Entry extends Part {
@@ -101,7 +103,7 @@ interface Entry extends Part {
  * opens or closes. Comments are possible before the key too.
  */
 const TOKEN =
-  /@([\p{L}\p{M}\p{N}_-]+)\s*([{(])(?:\s|%[^\n]*\n)*((?!["%])[^\s,{}=]*)|%[^\n]*|[\p{L}\p{M}\p{N}_-]+\s*(=)?|[{}()"]/gu;
+  /@([\p{L}\p{M}\p{N}_-]+)\s*([{(])(?:\s|%[^\n]*\n)*((?!["%])[^\s,{}=]*)|%[^\n]*|[\p{L}\p{M}\p{N}_-]+\s*(=)?|[{}()"#]/gu;
 
 /** The entries of a text, named by type and key, with their fields. The text above them is an entry without a name. */
 function readEntries(text: string): Entry[] {
@@ -134,14 +136,18 @@ function readEntries(text: string): Entry[] {
     const { index } = match;
     if (type) {
       const lineStart = startOfLine(text, index);
-      if (close && (lineStart === null || isComment)) {
-        tokens.lastIndex = index + 1; // A part of a value. Its bracket still counts.
+      const closing = open === "{" ? "}" : ")";
+      const isCommentBlock = type.toLowerCase() === "comment";
+      const key = isCommentBlock ? "" : (word.split(closing)[0] ?? "");
+      const keyEnd = index + found.length - word.length + key.length;
+      // Entries without a closing bracket end where the next one starts. "@smith (2020)" is a part of a value.
+      const endsLast = !isComment && lineStart !== null && key !== "" && /^\s*[,=]/.test(text.slice(keyEnd, keyEnd + 100));
+      if (close && !endsLast) {
+        tokens.lastIndex = index + 1; // The bracket still counts.
         continue;
       }
-      isComment = type.toLowerCase() === "comment";
-      close = open === "{" ? "}" : ")";
-      const key = isComment ? "" : (word.split(close)[0] ?? "");
-      tokens.lastIndex = isComment ? index + found.indexOf(open!) + 1 : index + found.length - word.length + key.length;
+      [isComment, close] = [isCommentBlock, closing];
+      tokens.lastIndex = isComment ? index + found.indexOf(open!) + 1 : keyEnd;
       startEntry(type.toLowerCase(), key, lineStart ?? index);
       [depth, isQuoted] = [0, false];
     } else if (found.startsWith("%")) {
@@ -159,6 +165,7 @@ function readEntries(text: string): Entry[] {
       if (isQuoted) field.value ??= { from: index + 1 };
       else if (field.value) field.value.to = index;
     } else if (isQuoted) continue;
+    else if (found === "#") field.isJoined = true;
     else if (equals) startField(found.replace(/\s*=$/, "").toLowerCase(), index);
     else if (found === close) {
       startField("}", index + 1, index);
@@ -169,7 +176,8 @@ function readEntries(text: string): Entry[] {
 }
 
 /** The value of a field without its braces or quotes, or a single word without any. Null if it is neither. */
-function valueOf(text: string, { from, to, value }: Field): Range | null {
+function valueOf(text: string, { from, to, value, isJoined }: Field): Range | null {
+  if (isJoined) return null;
   if (value) return value.to === undefined ? null : { from: value.from, to: value.to };
   const bare = /^([^=]*=\s*)([\p{L}\p{M}\p{N}_-]+)\s*(?:,|$)/u.exec(text.slice(from, to));
   if (!bare) return null;
@@ -182,6 +190,17 @@ function startOfLine(text: string, position: number): number | null {
   let start = position;
   while (text[start - 1] === " " || text[start - 1] === "\t") start--;
   return start === 0 || text[start - 1] === "\n" ? start : null;
+}
+
+/** The lines between the entries, named by their text. Empty lines, and text right behind an entry, do not count. */
+function linesBetween(text: string, entries: Entry[]): Part[] {
+  return entries.flatMap(({ fields }, i) => {
+    const rest = i === 0 ? fields[0] : fields.find(({ name }) => name === "}");
+    if (!rest) return [];
+    const lines = [...text.slice(rest.from, rest.to).matchAll(/[^\n]+/g)].filter(({ 0: line }) => line.trim());
+    const parts = lines.map(({ 0: name, index }) => ({ name, from: rest.from + index, to: rest.from + index + name.length }));
+    return i === 0 ? parts : parts.filter(({ from }) => from > rest.from);
+  });
 }
 
 /** An entry without its closing bracket and the text behind it. */
@@ -215,7 +234,11 @@ function partAt<T extends Part>(parts: T[], position: number, isEnd: boolean): T
  */
 export function fieldFinder(before: string, after: string) {
   const [entriesA, entriesB] = [readEntries(before), readEntries(after)];
+  const [linesA, linesB] = [linesBetween(before, entriesA), linesBetween(after, entriesB)];
   return (position: number, side?: "start" | "end"): { position: number; isSameField: boolean } | null => {
+    const lineA = partAt(linesA, position, side === "end");
+    const lineB = lineA && samePart(linesA, linesB, lineA);
+    if (lineB) return { position: lineB.from + position - lineA.from, isSameField: true };
     const entryA = partAt(entriesA, position, side === "end");
     const entryB = entryA && sameEntry(entriesA, entriesB, entryA);
     if (!entryB) return null;

@@ -204,6 +204,27 @@ describe("fieldFinder", () => {
     expect(follow(before, after.replace("|", ""))).toBe(after);
   });
 
+  it("does not take a mention in a wrapped value for an entry", () => {
+    const note = "note={See\n@smith (2020), and\n @jones(2021)}";
+    const before = `@book{a,${note},year={|2024}}\n@book{b,year={2024}}`;
+    const after = `@book{a,year={|2024}}\n@book{b,${note},year={2024}}`;
+    expect(follow(before, after.replace("|", ""))).toBe(after);
+    // An entry without a closing bracket still ends where the next one starts.
+    expect(follow("@book{a,x={1\n@book{b,y=|1}", "@book{c}\n@book{a,x={1\n@book{b,y=1}")).toBe("@book{c}\n@book{a,x={1\n@book{b,y=|1}");
+  });
+
+  it("stays in a comment between entries", () => {
+    const [a, b, c] = ["@book{a,x={A}}\n", "@book{b,x={B}}\n", "@book{c,x={C}}\n"];
+    expect(follow(`${a}% work| on b\n${b}`, `${a}${c}% work on b\n${b}`)).toBe(`${a}${c}% work| on b\n${b}`);
+    expect(follow(`${a}% work on b|\n${b}`, `% work on b\n${b}${a}`)).toBe(`% work on b|\n${b}${a}`);
+    expect(follow(`% to|p\n${a}`, `${b}% top\n${a}`)).toBe(`${b}% to|p\n${a}`);
+  });
+
+  it("stays in its part of a joined value", () => {
+    expect(follow("@book{a,month=j|an}", "@book{a,month=jan # {--} # feb}")).toBe("@book{a,month=j|an # {--} # feb}");
+    expect(follow('@book{a,month=jan # "--" # f|eb}', '@book{a,\n month = jan # "--" # feb\n}')).toBe('@book{a,\n month = jan # "--" # f|eb\n}');
+  });
+
   it("stays in a number that gets braces or loses them", () => {
     expect(follow("@book{a,year=20|24}", "@book{a,year={2025}}")).toBe("@book{a,year={20|25}}");
     expect(follow("@book{a,year={20|24}, % \"new\"\n x=1}", "@book{a,\n year = 2025,\n x=1}")).toBe("@book{a,\n year = 20|25,\n x=1}");
