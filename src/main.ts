@@ -7,7 +7,10 @@ export default class BibOpenerPlugin extends Plugin {
   onload(): void {
     this.registerView(BIB_VIEW_TYPE, (leaf) => new BibView(leaf));
     this.addBibCommand("go-to-entry", "Go to entry", (view) => {
-      new EntryModal(this.app, view.getEntries(), (entry) => view.goToEntry(entry)).open();
+      new EntryModal(this.app, view.getEntries(), (entry) => {
+        view.goToEntry(entry);
+        view.focus();
+      }).open();
     });
     this.addBibCommand("copy-citation", "Copy citation for the entry at the cursor", (view) => void copyCitation(view));
     try {

@@ -1,5 +1,5 @@
 import { StringStream } from "@codemirror/language";
-import { startState, token } from "../editor/bibtex-language";
+import { startState, token, type Mode } from "../editor/bibtex-language";
 
 export interface BibEntry {
   key: string;
@@ -11,6 +11,8 @@ export interface BibEntry {
   /** Zero-based. */
   firstLine: number;
   lastLine: number;
+  /** Counts entries with the same key: 0 for the first one. */
+  occurrence: number;
 }
 
 interface OpenEntry {
@@ -27,8 +29,13 @@ export function readEntries(text: string): BibEntry[] {
   let entry: OpenEntry | null = null;
   let field = "";
 
+  const occurrences = new Map<string, number>();
   const finish = (lastLine: number) => {
-    if (entry?.key) entries.push(toBibEntry(entry, lastLine));
+    if (entry?.key) {
+      const occurrence = occurrences.get(entry.key) ?? 0;
+      occurrences.set(entry.key, occurrence + 1);
+      entries.push(toBibEntry(entry, lastLine, occurrence));
+    }
     entry = null;
   };
 
@@ -39,9 +46,10 @@ export function readEntries(text: string): BibEntry[] {
     if (entry && inText()) append(entry, field, " ");
     while (!stream.eol()) {
       stream.start = stream.pos;
+      const before = state.mode;
       const style = token(stream, state);
       const part = stream.current();
-      if (style === "keyword") {
+      if (style === "keyword" || (style === "comment" && state.mode === "open")) {
         // Still open here means that its closing bracket is missing.
         finish(lineNumber - 1);
         entry = { key: "", type: state.type, firstLine: lineNumber, fields: new Map() };
@@ -49,9 +57,11 @@ export function readEntries(text: string): BibEntry[] {
       } else if (entry) {
         if (style === "labelName") entry.key += entry.key ? ` ${part}` : part;
         else if (style === "propertyName") field = part.toLowerCase();
-        else if (style === "string" || style === "number" || style === "variableName") append(entry, field, part);
+        else if (style === "string") append(entry, field, withoutQuotes(part, before, state.mode));
+        else if (style === "number" || style === "variableName") append(entry, field, part);
         else if (style === null && inText()) append(entry, field, part);
-        if (state.mode === "outside") finish(lineNumber);
+        // Leading space has no style. It can also be "outside", right before the next entry.
+        if (style !== null && state.mode === "outside") finish(lineNumber);
       }
     }
   });
@@ -59,11 +69,18 @@ export function readEntries(text: string): BibEntry[] {
   return entries;
 }
 
+/** Removes the quotes that delimit a value. Quotes inside braces belong to the text. */
+function withoutQuotes(part: string, before: Mode, after: Mode): string {
+  const starts = before === "value" && part.startsWith('"');
+  const ends = (starts || before === "quoted") && after === "value";
+  return part.slice(starts ? 1 : 0, ends ? -1 : undefined);
+}
+
 function append(entry: OpenEntry, field: string, part: string): void {
   entry.fields.set(field, (entry.fields.get(field) ?? "") + part);
 }
 
-function toBibEntry({ key, type, firstLine, fields }: OpenEntry, lastLine: number): BibEntry {
+function toBibEntry({ key, type, firstLine, fields }: OpenEntry, lastLine: number, occurrence: number): BibEntry {
   const read = (name: string) => clean(fields.get(name) ?? "");
   return {
     key,
@@ -73,10 +90,11 @@ function toBibEntry({ key, type, firstLine, fields }: OpenEntry, lastLine: numbe
     year: read("year") || (/^\d{4}/.exec(read("date"))?.[0] ?? ""),
     firstLine,
     lastLine,
+    occurrence,
   };
 }
 
 /** For display and search only. */
 function clean(value: string): string {
-  return value.replace(/[{}"]/g, "").replace(/\s+/g, " ").trim();
+  return value.replace(/[{}]/g, "").replace(/\s+/g, " ").trim();
 }

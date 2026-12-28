@@ -57,9 +57,12 @@ export class BibView extends TextFileView {
     return this.getEntries().find(({ firstLine, lastLine }) => firstLine <= line && line <= lastLine);
   }
 
-  goToEntry(entry: BibEntry): void {
-    this.editor.goToLine(entry.firstLine);
-    this.editor.focus();
+  /** The entry may come from an older state of the file, so it is looked up again. */
+  goToEntry({ key, occurrence }: Pick<BibEntry, "key" | "occurrence">): void {
+    const entries = this.getEntries().filter((entry) => entry.key === key);
+    const entry = entries[occurrence] ?? entries[0];
+    if (entry) this.editor.goToLine(entry.firstLine);
+    else new Notice(`There is no entry "${key}" in this file.`);
   }
 
   setEphemeralState(state: unknown): void {
@@ -67,14 +70,12 @@ export class BibView extends TextFileView {
     const { line, focus, subpath } = (state ?? {}) as { line?: unknown; focus?: unknown; subpath?: unknown };
     if (typeof line === "number") this.editor.goToLine(line);
     // The part after "#" in a link: [[refs.bib#key]]
-    if (typeof subpath === "string" && subpath.length > 1) this.followLink(subpath.replace(/^#/, ""));
+    if (typeof subpath === "string" && subpath.length > 1) this.goToEntry({ key: subpath.replace(/^#/, ""), occurrence: 0 });
     if (focus) this.editor.focus();
   }
 
-  private followLink(key: string): void {
-    const entry = this.getEntries().find((e) => e.key === key);
-    if (entry) this.editor.goToLine(entry.firstLine);
-    else new Notice(`There is no entry "${key}" in this file.`);
+  focus(): void {
+    this.editor.focus();
   }
 
   async onClose(): Promise<void> {

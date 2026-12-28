@@ -17,6 +17,7 @@ describe("readEntries", () => {
         year: "1984",
         firstLine: 1,
         lastLine: 6,
+        occurrence: 0,
       },
     ]);
   });
@@ -57,6 +58,28 @@ describe("readEntries", () => {
       ["b", 3, 4],
       ["c", 5, 5],
     ]);
+  });
+
+  it("ends an open entry on the line before an indented one or a comment block", () => {
+    const lines = (text: string) => readEntries(text).map((e) => [e.key, e.firstLine, e.lastLine]);
+    expect(lines("@misc{a, title={open\n  @book{b,\n year={2020}}")).toEqual([
+      ["a", 0, 0],
+      ["b", 1, 2],
+    ]);
+    expect(lines("@misc{a, title={open\n@comment{x\n}\n@misc{b}")).toEqual([
+      ["a", 0, 0],
+      ["b", 3, 3],
+    ]);
+  });
+
+  it("skips disabled entries and mentions", () => {
+    expect(keys("% @book{hidden, title={x}}\n@book{real, abstract={see\n@smith (2020) for more}}")).toEqual(["real"]);
+  });
+
+  it("removes the quotes around a value, but not the ones in it", () => {
+    expect(first('@misc{a, title={An "example"}}')?.title).toBe('An "example"');
+    expect(first('@misc{a, author="M{\\"u}ller"}')?.author).toBe('M\\"uller');
+    expect(first('@misc{a, title="one\n two" # "" # " three"}')?.title).toBe("one two three");
   });
 
   it("reads several entries on one line and keeps duplicates", () => {

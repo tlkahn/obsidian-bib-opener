@@ -72,6 +72,34 @@ describe("commands", () => {
     expect(active?.entryAtCursor()?.key).toBe("b");
   });
 
+  describe("when the file changes while the picker is open", () => {
+    function choose(index: number, change: string) {
+      openBib("@misc{a,}\n@misc{b,}\n@misc{b,}");
+      command("go-to-entry").checkCallback(false);
+      const modal = FuzzySuggestModal.opened[0] as unknown as { getItems(): BibEntry[]; onChooseItem(e: BibEntry): void };
+      const entry = modal.getItems()[index]!;
+      active!.setViewData(change, false);
+      active!.setEphemeralState({ line: 0 });
+      modal.onChooseItem(entry);
+      return active!.entryAtCursor();
+    }
+
+    it("goes to the chosen entry at its new place", () => {
+      const changed = "@misc{x,}\n@misc{a,}\n@misc{b,}\n@misc{b,}";
+      expect(choose(1, changed)).toMatchObject({ key: "b", firstLine: 2 });
+    });
+
+    it("goes to the same one of several with the same key", () => {
+      const changed = "@misc{x,}\n@misc{a,}\n@misc{b,}\n@misc{b,}";
+      expect(choose(2, changed)).toMatchObject({ key: "b", firstLine: 3 });
+    });
+
+    it("explains that the entry is gone", () => {
+      expect(choose(0, "@misc{x,}\n@misc{b,}")).toMatchObject({ key: "x" });
+      expect(notices).toEqual(['There is no entry "a" in this file.']);
+    });
+  });
+
   it("copy citation writes pandoc syntax", async () => {
     openBib("@misc{a::b,\n}");
     command("copy-citation").checkCallback(false);

@@ -1,6 +1,6 @@
 import { StreamLanguage, type StringStream } from "@codemirror/language";
 
-type Mode =
+export type Mode =
   | "outside" // between entries, where BibTeX ignores everything
   | "open" // after "@type", before the opening bracket
   | "key"
