@@ -54,17 +54,27 @@ export function readLineBreaks(content: string): { text: string; breaks: LineBre
 export function writeLineBreaks(state: EditorState): string {
   const text = state.doc.toString();
   const { common, others } = state.field(lineBreaksField);
-  const plain = (from: number, to: number) => {
-    const part = text.slice(from, to);
-    return common === "\n" ? part : part.replace(/\n/g, common);
-  };
-  let content = "";
+  if (others.size === 0) return common === "\n" ? text : text.replace(/\n/g, common);
+
+  const lines = text.split("\n");
+  const cursor = others.iter();
   let position = 0;
-  for (const cursor = others.iter(); cursor.value; cursor.next()) {
-    content += plain(position, cursor.from) + cursor.value.lineBreak;
-    position = cursor.to;
-  }
-  return content + plain(position, text.length);
+  const breaks = lines.slice(1).map((_, i) => {
+    position += (lines[i]?.length ?? 0) + 1;
+    if (cursor.value && cursor.to === position) {
+      const { lineBreak } = cursor.value;
+      cursor.next();
+      return lineBreak;
+    }
+    return common;
+  });
+  return lines
+    .map((line, i) => {
+      // An empty line between CR and LF would vanish, because the two read as one CRLF.
+      const collides = breaks[i] === "\r" && lines[i + 1] === "" && breaks[i + 1] === "\n";
+      return line + (collides ? "\r\n" : (breaks[i] ?? ""));
+    })
+    .join("");
 }
 
 /** Replaces all line breaks. */

@@ -3,6 +3,7 @@ import { foldCode, foldedRanges } from "@codemirror/language";
 import { EditorView } from "@codemirror/view";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BibEditor } from "../src/editor/bib-editor";
+import { readLineBreaks } from "../src/editor/line-breaks";
 
 const onChange = vi.fn();
 let editor: BibEditor;
@@ -139,6 +140,30 @@ describe("brackets and folding", () => {
     foldCode(editor.view);
     expect(foldedRanges(editor.view.state).size).toBe(1);
   });
+
+  it("opens a fold that an external change touches, so that it cannot hide a new entry", () => {
+    editor.load("@misc{a,\n year=2023\n}\n");
+    foldCode(editor.view);
+    editor.update("@misc{a,\n year=2024\n}\n@misc{b,\n year=2025\n}\n");
+    expect(foldedRanges(editor.view.state).size).toBe(0);
+  });
+
+  it("keeps a fold that an external change does not touch", () => {
+    editor.load("@misc{a,\n year=2023\n}\n");
+    foldCode(editor.view);
+    editor.update("% new\n@misc{a,\n year=2023\n}\n@misc{b,\n}\n");
+    const folds: string[] = [];
+    foldedRanges(editor.view.state).between(0, 1e9, (from, to) => void folds.push(editor.view.state.sliceDoc(from, to)));
+    expect(folds).toEqual(["\n year=2023\n"]);
+  });
+
+  it("does not take a parenthesis in a value for a wrong bracket", () => {
+    editor.load("@misc{k, note = {1) Read}}");
+    editor.focus();
+    editor.view.dispatch({ selection: { anchor: 17 } });
+    expect(editor.view.dom.querySelectorAll(".cm-nonmatchingBracket")).toHaveLength(0);
+    expect(editor.view.dom.querySelectorAll(".cm-matchingBracket")).toHaveLength(2);
+  });
 });
 
 describe("external changes", () => {
@@ -204,6 +229,68 @@ describe("external changes", () => {
   });
 });
 
+describe("selection", () => {
+  it("stays usable when an external change replaces the selected text", () => {
+    editor.load("title={abcde}");
+    editor.view.dispatch({ selection: { anchor: 8, head: 11 } });
+    editor.update("title={XYZ}");
+    const { from, to } = editor.view.state.selection.main;
+    expect(from).toBeLessThanOrEqual(to);
+    expect(() => deleteCharBackward(editor.view)).not.toThrow();
+  });
+
+  it("keeps its direction and text otherwise", () => {
+    editor.load("one\ntwo\n");
+    editor.view.dispatch({ selection: { anchor: 7, head: 4 } });
+    editor.update("zero\none\ntwo\n");
+    const { anchor, head } = editor.view.state.selection.main;
+    expect([anchor, head]).toEqual([12, 9]);
+  });
+});
+
+describe("search panel", () => {
+  const field = (name: string) => editor.view.dom.querySelector<HTMLInputElement>(`.cm-search [name=${name}]`)!;
+  const fill = (name: string, value: string) => {
+    field(name).value = value;
+    field(name).dispatchEvent(new Event("change"));
+  };
+
+  it("replaces plain text literally, so that LaTeX commands survive", () => {
+    editor.load("title={foo foo}");
+    editor.openSearch();
+    fill("search", "foo");
+    fill("replace", "\\textit{Bar}");
+    field("replaceAll").click();
+    expect(editor.getText()).toBe("title={\\textit{Bar} \\textit{Bar}}");
+  });
+
+  it("finds a selected LaTeX command", () => {
+    editor.load("\\textit{a} \\textit{b}");
+    editor.view.dispatch({ selection: { anchor: 0, head: 7 } });
+    editor.openSearch();
+    field("next").click();
+    expect(editor.view.state.selection.main.from).toBe(11);
+  });
+
+  it("keeps the usual meaning of backslashes in regular expressions", () => {
+    editor.load("a1 a2");
+    editor.openSearch();
+    field("re").checked = true;
+    fill("search", "a(\\d)");
+    fill("replace", "$1\\n");
+    field("replaceAll").click();
+    expect(editor.getText()).toBe("1\n 2\n");
+  });
+
+  it("selects all matches", () => {
+    editor.load("title={foo foo}");
+    editor.openSearch();
+    fill("search", "foo");
+    field("select").click();
+    expect(editor.view.state.selection.ranges).toHaveLength(2);
+  });
+});
+
 describe("mixed line endings", () => {
   it("does not split a CRLF when typing at the end of a line", () => {
     editor.load("a\r\nb\nc");
@@ -229,6 +316,12 @@ describe("mixed line endings", () => {
     expect(editor.getText()).toBe("a\r\nx\r\nb\nc\r\n");
   });
 
+  it("keeps a new blank line after a lone CR", () => {
+    editor.load("a\rb\nc");
+    type(2, "\n");
+    expect(readLineBreaks(editor.getText()).text).toBe("a\n\nb\nc");
+  });
+
   it("returns to the original after undoing any edits, and to the result after redoing them", () => {
     let seed = 7;
     const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
@@ -250,6 +343,7 @@ describe("mixed line endings", () => {
         // Redo everything.
       }
       expect(editor.getText()).toBe(result);
+      expect(readLineBreaks(result).text).toBe(editor.view.state.doc.toString());
     }
   });
 });

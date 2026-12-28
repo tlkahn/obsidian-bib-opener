@@ -165,6 +165,18 @@ async function mainCases() {
       for (const [part, [actual, expected]] of Object.entries(seen)) assert.equal(actual, expected, part);
     });
 
+    await check("an external change cannot hide a new entry inside a fold", async () => {
+      await writeFile(join(o.vault, "other.bib"), "@misc{a,\n year=2023\n}\n");
+      await o.run(() => sleep(500));
+      await open("other.bib", { line: 0, focus: true });
+      await o.run(() => cm().dom.querySelector(".cm-foldGutter .cm-gutterElement span[title]").click());
+      const lines = () => o.run(() => cm().contentDOM.querySelectorAll(".cm-line").length);
+      assert.equal(await lines(), 2);
+      await writeFile(join(o.vault, "other.bib"), "@misc{a,\n year=2024\n}\n@misc{b,\n year=2025\n}\n");
+      await o.run(() => sleep(1000));
+      assert.equal(await lines(), 7);
+    });
+
     await check("a file over 1 MB opens and takes typed text without long pauses", async () => {
       const entry = (i) => BIB.replace("knuth1984", `key${i}`).replace("}\n", `},\n  abstract = {${"Some words. ".repeat(20)}}\n`);
       const text = Array.from({ length: 4000 }, (_, i) => entry(i)).join("\n");
@@ -194,6 +206,28 @@ async function mainCases() {
       });
       console.log(`      ${JSON.stringify(times)} ms for ${(text.length / 1e6).toFixed(1)} MB`);
       assert.ok(times.open < 1500 && times.jump < 500 && times.type < 100, JSON.stringify(times));
+    });
+
+    await check("replace all writes a LaTeX command literally", async () => {
+      await writeFile(join(o.vault, "other.bib"), "title={foo foo}\n");
+      await o.run(() => sleep(500));
+      await open("other.bib", { line: 0, focus: true });
+      await o.press("f", "KeyF", 70, META);
+      await o.insertText("foo");
+      await o.press("Tab", "Tab", 9);
+      const matches = await o.run(() => {
+        const field = cm().dom.querySelector(".cm-search [name=replace]");
+        field.focus();
+        return cm().dom.querySelectorAll(".cm-searchMatch").length;
+      });
+      await o.insertText("\\textit{Bar}");
+      await o.run(async () => {
+        cm().dom.querySelector(".cm-search [name=replace]").dispatchEvent(new Event("change"));
+        cm().dom.querySelector(".cm-search [name=replaceAll]").click();
+        await app.workspace.activeLeaf.view.save();
+      });
+      assert.equal(matches, 2);
+      assert.equal(await disk("other.bib"), "title={\\textit{Bar} \\textit{Bar}}\n");
     });
 
     await check("caret, selection and panels follow the dark theme", async () => {

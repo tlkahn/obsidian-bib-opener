@@ -8,25 +8,32 @@ type Mode =
   | "value" // after "=", between the parts of a value
   | "braced" // inside {...}
   | "quoted" // inside "..."
-  | "comment"; // inside @comment{...}
+  | "comment"; // inside @comment{...} or @comment(...)
 
 export interface State {
   mode: Mode;
   /** Lower case, without "@". */
   type: string;
-  /** The bracket that ends the entry. */
+  /** The bracket that ends the entry or comment. */
   close: string;
-  /** Open braces in the current value or comment. */
+  /** Open braces in the current value, or open brackets of its own kind in a comment. */
   depth: number;
 }
 
-const ENTRY = /^@\w+\s*[{(]/;
+const ENTRY = /^@[\w-]+\s*[{(]/;
+
+/**
+ * A line that starts a new entry even if the one above is still open. With leading space it needs more
+ * proof, because wrapped values contain lines such as "  @smith (2020) shows".
+ */
+const NEXT_ENTRY = /^(?:@[\w-]+\s*[{(]|\s+@[\w-]+\s*[{(]\s*(?:[^\s,={}()"#%]+\s*(?:[,=]|$)|$))/;
 
 export const startState = (): State => ({ mode: "outside", type: "", close: "}", depth: 0 });
 
 export function token(stream: StringStream, state: State): string | null {
   // While someone types, the entry above is often not closed. Do not let it swallow the rest of the file.
-  if (stream.sol() && state.mode !== "comment" && stream.match(ENTRY, false)) state.mode = "outside";
+  const inComment = state.mode === "comment" || (state.mode === "open" && state.type === "comment");
+  if (stream.sol() && !inComment && stream.match(NEXT_ENTRY, false)) state.mode = "outside";
   if (stream.eatSpace()) return null;
 
   switch (state.mode) {
@@ -43,27 +50,29 @@ export function token(stream: StringStream, state: State): string | null {
     case "value":
       return value(stream, state);
     case "braced":
+      return braced(stream, state);
     case "comment":
-      return balanced(stream, state);
+      return comment(stream, state);
     case "quoted":
       return quoted(stream, state);
   }
 }
 
 function outside(stream: StringStream, state: State): string {
-  if (stream.match(/^@comment\b/i)) {
-    if (stream.match(/^\s*\{/)) {
-      state.mode = "comment";
-      state.depth = 1;
-      return balanced(stream, state);
+  if (stream.match(/^@comment(?![\w-])/i)) {
+    // The bracket may follow on the next line. Any other text makes it a comment of one line.
+    if (stream.match(/^\s*(?:[{(]|$)/, false)) {
+      state.type = "comment";
+      state.mode = "open";
+    } else {
+      stream.skipToEnd();
     }
-    stream.skipToEnd();
     return "comment";
   }
   const startsLine = stream.string.slice(0, stream.pos).trim() === "";
-  if (stream.match(ENTRY, false) || (startsLine && stream.match(/^@\w+\s*$/, false))) {
+  if (stream.match(ENTRY, false) || (startsLine && stream.match(/^@[\w-]+\s*$/, false))) {
     stream.next();
-    stream.eatWhile(/\w/);
+    stream.eatWhile(/[\w-]/);
     state.type = stream.current().slice(1).toLowerCase();
     state.mode = "open";
     return "keyword";
@@ -80,6 +89,11 @@ function open(stream: StringStream, state: State): string {
     return outside(stream, state);
   }
   state.close = bracket === "{" ? "}" : ")";
+  if (state.type === "comment") {
+    state.mode = "comment";
+    state.depth = 1;
+    return comment(stream, state);
+  }
   state.mode = state.type === "string" ? "field" : state.type === "preamble" ? "value" : "key";
   return "punctuation";
 }
@@ -102,7 +116,7 @@ function value(stream: StringStream, state: State): string | null {
   if (stream.eat("{")) {
     state.mode = "braced";
     state.depth = 1;
-    return balanced(stream, state);
+    return braced(stream, state);
   }
   if (stream.eat('"')) {
     state.mode = "quoted";
@@ -114,18 +128,24 @@ function value(stream: StringStream, state: State): string | null {
   return separator(stream, state);
 }
 
-/** Runs to the brace that closes the value or comment, or to the end of the line. */
-function balanced(stream: StringStream, state: State): string {
-  const style = state.mode === "comment" ? "comment" : "string";
+/** Runs to the brace that closes the value, or to the end of the line. */
+function braced(stream: StringStream, state: State): string {
+  if (skipToClosing(stream, state, "{", "}")) state.mode = "value";
+  return "string";
+}
+
+function comment(stream: StringStream, state: State): string {
+  if (skipToClosing(stream, state, state.close === "}" ? "{" : "(", state.close)) state.mode = "outside";
+  return "comment";
+}
+
+function skipToClosing(stream: StringStream, state: State, open: string, close: string): boolean {
   let char: string | void;
   while ((char = stream.next())) {
-    if (char === "{") state.depth++;
-    else if (char === "}" && --state.depth === 0) {
-      state.mode = state.mode === "comment" ? "outside" : "value";
-      break;
-    }
+    if (char === open) state.depth++;
+    else if (char === close && --state.depth === 0) return true;
   }
-  return style;
+  return false;
 }
 
 /** A quote only ends the value outside of braces, so {\"o} is safe. */

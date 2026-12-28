@@ -16,6 +16,10 @@ describe("entryFoldRange", () => {
     ["a closing brace after the last field", "@misc{k,\n f = {a}}\n", "@misc{k,...}\n"],
     ["parentheses", "@misc(k,\n f = {a) b}\n)\n", "@misc(k,...)\n"],
     ["a quoted value with a parenthesis", '@misc(k,\n f = "a) b"\n)\n', "@misc(k,...)\n"],
+    ["past a brace in a % line", "@misc{k,\n % }\n year = 2024\n}\n", "@misc{k,...}\n"],
+    ["an entry with the bracket on the next line", "@misc\n{k,\n year = 2024\n}\n", "@misc...}\n"],
+    ["a type with a hyphen", "@software-version{k,\n}\n", "@software-version{k,...}\n"],
+    ["a comment in parentheses", "@comment(\n@misc{k,\n}\n)\nrest", "@comment(...)\nrest"],
     ["a comment block with entries", "@comment{\n@misc{k,\n}\n}\nrest", "@comment{...}\nrest"],
   ])("folds %s", (_name, text, expected) => {
     expect(folded(text)).toBe(expected);
@@ -25,6 +29,7 @@ describe("entryFoldRange", () => {
     ["a one-line entry", "@misc{k, f = 1}\nrest"],
     ["text", "text {\n}"],
     ["a field line", " f = {\n a}"],
+    ["a type without a bracket", "@misc\ntext {\n}"],
     ["@comment without a brace", "@comment text\n}"],
   ])("does not fold %s", (_name, text) => {
     expect(folded(text)).toBeNull();
@@ -32,6 +37,10 @@ describe("entryFoldRange", () => {
 
   it("stops an unclosed entry before the next one", () => {
     expect(folded("@misc{k,\n f = {a\n\n@book{b,\n}")).toBe("@misc{k,...\n\n@book{b,\n}");
+  });
+
+  it("stops an unclosed entry before an indented one", () => {
+    expect(folded("@misc{k,\n title={open\n  @book{b,\n  }")).toBe("@misc{k,...\n  @book{b,\n  }");
   });
 
   it("folds an unclosed last entry up to the end of its text", () => {
