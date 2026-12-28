@@ -53,7 +53,9 @@ const openOutdatedFolds = EditorState.transactionExtender.of((transaction) => {
   const effects: StateEffect<unknown>[] = [];
   const mapped = folds.map(changes);
   folds.between(0, startState.doc.length, (oldFrom, oldTo) => {
-    if (!changes.touchesRange(startState.doc.lineAt(oldFrom).from, oldTo)) return;
+    const isTouched = changes.touchesRange(startState.doc.lineAt(oldFrom).from, oldTo);
+    // A change far above can put the first line into a comment block.
+    if (!isTouched && !isInCommentBlock(newDoc, newDoc.lineAt(changes.mapPos(oldFrom)).number)) return;
     mapped.between(changes.mapPos(oldFrom, -1), changes.mapPos(oldTo, 1), (from, to) => {
       const current = entryFoldRange(newDoc, newDoc.lineAt(from).from);
       if (current?.from !== from || current.to !== to) effects.push(unfoldEffect.of({ from, to }));
@@ -105,6 +107,26 @@ function unfoldAll(folds: { from: number; to: number }[]): StateEffect<unknown>[
 }
 
 /**
+ * An edit by the user that would change only a part of what a fold hides opens the fold instead, whatever
+ * command it comes from. The next key press then acts on visible text. "Replace" and undo are meant to
+ * reach everything, and so are changes of the file from outside.
+ */
+const revealBeforeEdit = EditorState.transactionFilter.of((transaction) => {
+  const isEdit = ["input", "delete", "move"].some((event) => transaction.isUserEvent(event));
+  if (!transaction.docChanged || !isEdit || transaction.isUserEvent("input.replace")) return transaction;
+  const folds = foldedRanges(transaction.startState);
+  const partly: { from: number; to: number }[] = [];
+  transaction.changes.iterChangedRanges((from, to) => {
+    folds.between(from, to, (foldFrom, foldTo) => {
+      const isInside = from < foldTo && to > foldFrom;
+      const isWhole = from <= foldFrom && to >= foldTo;
+      if (isInside && !isWhole) partly.push({ from: foldFrom, to: foldTo });
+    });
+  }, true);
+  return partly.length > 0 ? { effects: unfoldAll(partly), scrollIntoView: true } : transaction;
+});
+
+/**
  * Commands for whole lines would cut a folded entry apart. So they only open the folds at first.
  * @param margin how many lines above and below the selection the command touches
  */
@@ -122,20 +144,21 @@ function openFoldsNear(view: EditorView, margin: number): boolean {
   return true;
 }
 
+/** Without a selection, "cut" and "copy" take the whole line. */
+function openFoldBeforeCopy(event: ClipboardEvent, view: EditorView): boolean {
+  const opened = view.state.selection.ranges.every(({ empty }) => empty) && openFoldsNear(view, 0);
+  if (opened) event.preventDefault();
+  return opened;
+}
+
 const lineCommandKeys = ["Alt-ArrowUp", "Alt-ArrowDown", "Shift-Alt-ArrowUp", "Shift-Alt-ArrowDown", "Shift-Mod-k"];
 
 export const bibtexFolding: Extension = [
   keepCursorVisible,
   openFoldsAtCursors,
+  revealBeforeEdit,
   Prec.high(keymap.of(lineCommandKeys.map((key) => ({ key, run: (view) => openFoldsNear(view, 1) })))),
-  EditorView.domEventHandlers({
-    // Without a selection, "cut" takes the whole line.
-    cut: (event, view) => {
-      const opened = view.state.selection.ranges.every(({ empty }) => empty) && openFoldsNear(view, 0);
-      if (opened) event.preventDefault();
-      return opened;
-    },
-  }),
+  EditorView.domEventHandlers({ cut: openFoldBeforeCopy, copy: openFoldBeforeCopy }),
   foldService.of((state, lineStart) => entryFoldRange(state.doc, lineStart)),
   openOutdatedFolds,
 ];
