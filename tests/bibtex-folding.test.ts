@@ -18,6 +18,8 @@ describe("entryFoldRange", () => {
     ["a quoted value with a parenthesis", '@misc(k,\n f = "a) b"\n)\n', "@misc(k,...)\n"],
     ["past a brace in a % line", "@misc{k,\n % }\n year = 2024\n}\n", "@misc{k,...}\n"],
     ["an entry with the bracket on the next line", "@misc\n{k,\n year = 2024\n}\n", "@misc...}\n"],
+    ["a comment block with an indented bracket", "@comment\n  {\nx\n}\n", "@comment...}\n"],
+    ["a comment block with % before the bracket", "@comment % x\n{\nx\n}\n", "@comment % x...}\n"],
     ["an entry with a % line before the bracket", "@misc\n% x\n{k,\n}\n", "@misc...}\n"],
     ["a type with a hyphen", "@software-version{k,\n}\n", "@software-version{k,...}\n"],
     ["a comment in parentheses", "@comment(\n@misc{k,\n}\n)\nrest", "@comment(...)\nrest"],
@@ -44,6 +46,19 @@ describe("entryFoldRange", () => {
     const text = "@misc{a,\n note={Example syntax:\n  @comment(text here\n }}\n@misc{active, year=2024}\n";
     expect(folded(text, 3)).toBeNull();
     expect(folded(text, 1)).toBe("@misc{a,...}\n@misc{active, year=2024}\n");
+  });
+
+  it("does not start a fold inside a comment block", () => {
+    const text = "@comment{\n@comment(\n}\n@misc{active,\n year=2024\n}\n";
+    expect(folded(text, 2)).toBeNull();
+    expect(folded(text, 1)).toBe("@comment{...}\n@misc{active,\n year=2024\n}\n");
+    expect(folded(text, 4)).toBe("@comment{\n@comment(\n}\n@misc{active,...}\n");
+    expect(folded("@comment{\n@misc{hidden,\n x=1\n}\n}\n", 2)).toBeNull();
+  });
+
+  it("is not misled by a mention of a comment block in a value", () => {
+    const text = "@misc{a,\n note={see\n x @comment{ y\n}}\n@misc{b,\n x=1\n}\n";
+    expect(folded(text, 5)).toBe("@misc{a,\n note={see\n x @comment{ y\n}}\n@misc{b,...}\n");
   });
 
   it("stops an unclosed entry before a comment block", () => {

@@ -42,7 +42,7 @@ export function token(stream: StringStream, state: State): string | null {
     case "open":
       return open(stream, state);
     case "key":
-      if (stream.match(state.close === ")" ? /^[^\s,)%][^\s,)]*/ : /^[^\s,}%][^\s,}]*/)) return "labelName";
+      if (stream.match(state.close === ")" ? /^[^\s,)%]+/ : /^[^\s,}%]+/)) return "labelName";
       return separator(stream, state);
     case "field":
       if (stream.match(/^[^\s=,{}()"#%]+/)) return "propertyName";
@@ -58,6 +58,10 @@ export function token(stream: StringStream, state: State): string | null {
   }
 }
 
+/** Whether the token that was just read starts an entry or a comment block: "@type", without the bracket. */
+export const startsEntry = (stream: StringStream, state: State): boolean =>
+  state.mode === "open" && stream.current().startsWith("@");
+
 function outside(stream: StringStream, state: State): string {
   // As in pandoc and Biber. Classic BibTeX would read an entry after "%".
   if (stream.peek() === "%") {
@@ -66,7 +70,7 @@ function outside(stream: StringStream, state: State): string {
   }
   if (stream.match(/^@comment(?![\w-])/i)) {
     // The bracket may follow on the next line. Any other text makes it a comment of one line.
-    if (stream.match(/^\s*(?:[{(]|$)/, false)) {
+    if (stream.match(/^\s*(?:[{(%]|$)/, false)) {
       state.type = "comment";
       state.mode = "open";
     } else {

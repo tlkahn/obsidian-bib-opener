@@ -40,13 +40,13 @@ interface Block {
 /**
  * The changes that turn `before` into `after`, one for each block of changed lines, so that positions
  * between them stay valid. BibTeX repeats many lines, so this is a good guess about where something was
- * added or removed, and not a certainty. Returns null if the texts differ too much.
+ * added or removed, and not a certainty. If the texts differ too much, only their common start and end stay.
  */
-export function lineChanges(before: string, after: string): TextChange[] | null {
+export function lineChanges(before: string, after: string): TextChange[] {
   const a = splitLines(before);
   const b = splitLines(after);
   const kept = commonUnits(a, b);
-  if (!kept) return null;
+  if (!kept) return singleChange(before, after);
 
   const blocks: Block[] = [];
   let [startA, startB] = [0, 0];
@@ -61,29 +61,62 @@ export function lineChanges(before: string, after: string): TextChange[] | null 
   let offset = 0;
   for (const block of blocks) {
     while (line < block.startA) offset += a[line++]?.length ?? 0;
-    const removed = a.slice(block.startA, block.endA).join("");
-    const added = b.slice(block.startB, block.endB).join("");
-    for (const { from, to, insert } of wordChanges(removed, added)) {
-      changes.push({ from: offset + from, to: offset + to, insert });
-    }
+    const inBlock = fieldChanges(a.slice(block.startA, block.endA), b.slice(block.startB, block.endB));
+    changes.push(...inBlock.map((change) => shifted(change, offset)));
   }
   return changes;
 }
 
-/** Changes within a block of changed lines, so that the cursor stays in its field. */
+function singleChange(before: string, after: string): TextChange[] {
+  const change = minimalChange(before, after);
+  return change ? [change] : [];
+}
+
+const shifted = ({ from, to, insert }: TextChange, by: number): TextChange => ({ from: from + by, to: to + by, insert });
+
+/** The entry key or field name that a line starts with. Other lines stand for themselves. */
+function label(line: string): string {
+  const match = /^\s*(?:@[\w-]+\s*[{(]\s*[^\s,]+|[\w-]+\s*=)/.exec(line);
+  return match ? match[0].replace(/\s/g, "").toLowerCase() : line;
+}
+
+/** Changes within a block of changed lines. A line is compared with the one that has the same label. */
+function fieldChanges(a: string[], b: string[]): TextChange[] {
+  const pairs = commonUnits(a.map(label), b.map(label)) ?? [];
+  return changesBetween(a, b, pairs, wordChanges, wordChanges);
+}
+
+/** Compares two texts word by word, so that the cursor stays in the part it was in. */
 function wordChanges(before: string, after: string): TextChange[] {
+  // The common start and end stay as they are. Otherwise a word that got longer could be found further on.
+  const change = minimalChange(before, after);
+  if (!change) return [];
+  if (change.from === change.to || !change.insert) return [change];
   const words = (text: string) => text.match(/[\p{L}\p{N}]+|\s+|./gu) ?? [];
-  const a = before && after ? words(before) : [before];
-  const b = before && after ? words(after) : [after];
+  const a = words(before.slice(change.from, change.to));
+  const b = words(change.insert);
+  const changes = changesBetween(a, b, commonUnits(a, b) ?? [], singleChange, () => []);
+  return changes.map((inner) => shifted(inner, change.from));
+}
+
+type Compare = (before: string, after: string) => TextChange[];
+
+/** Compares the units of each pair with `ofPair`, and what is between the pairs with `ofRest`. */
+function changesBetween(a: string[], b: string[], pairs: [number, number][], ofRest: Compare, ofPair: Compare): TextChange[] {
   const changes: TextChange[] = [];
   let [startA, startB, offset] = [0, 0, 0];
-  for (const [endA, endB] of [...(commonUnits(a, b) ?? []), [a.length, b.length] as const]) {
-    const removed = a.slice(startA, endA).join("");
-    const change = minimalChange(removed, b.slice(startB, endB).join(""));
-    if (change) changes.push({ from: offset + change.from, to: offset + change.to, insert: change.insert });
-    offset += removed.length + (a[endA]?.length ?? 0);
-    [startA, startB] = [endA + 1, endB + 1];
+  const compare = (compareWith: Compare, endA: number, endB: number) => {
+    const before = a.slice(startA, endA).join("");
+    const found = compareWith(before, b.slice(startB, endB).join(""));
+    changes.push(...found.map((change) => shifted(change, offset)));
+    offset += before.length;
+    [startA, startB] = [endA, endB];
+  };
+  for (const [pairA, pairB] of pairs) {
+    compare(ofRest, pairA, pairB);
+    compare(ofPair, pairA + 1, pairB + 1);
   }
+  compare(ofRest, a.length, b.length);
   return changes;
 }
 
