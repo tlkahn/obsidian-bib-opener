@@ -142,6 +142,19 @@ it("knows entry types with accents", () => {
   ]);
 });
 
+describe("@comment", () => {
+  const keysOf = (text: string) => styled(text).filter((part) => part.startsWith("labelName"));
+
+  it.each(["@comment(", "@comment", "@comment % x"])("%s in a value does not hide the entries below", (line) => {
+    const text = `@misc{a,\n note={Example:\n${line}\n}}\n@misc{b,year=2024}\n@misc{c, note={1) Read}}`;
+    expect(keysOf(text)).toEqual(["labelName:a", "labelName:b", "labelName:c"]);
+  });
+
+  it("can follow text, with the bracket on the next line", () => {
+    expect(keysOf("comment @comment\n{\n@misc{hidden,\n x=1\n}\n}\n@misc{active}")).toEqual(["labelName:active"]);
+  });
+});
+
 describe("percent signs before the key", () => {
   it.each(["@misc{key%old}\n , year=1}", "@misc(key%old)\n , year=1)"])("end the key in %j", (text) => {
     expect(without("comment", styled(text))).toEqual(["keyword:@misc", "labelName:key", "propertyName:year", "number:1"]);

@@ -56,6 +56,13 @@ describe("entryFoldRange", () => {
     expect(folded("@comment{\n@misc{hidden,\n x=1\n}\n}\n", 2)).toBeNull();
   });
 
+  it("folds @comment only where a block really starts", () => {
+    const inValue = "@misc{a,\n note={Example:\n@comment(\n}}\n@misc{active,year=2024}\n@misc{c, note={1) Read}}\n";
+    expect(folded(inValue, 3)).toBeNull();
+    expect(folded("@comment(\nx\n)\n@misc{b}\n", 1)).toBe("@comment(...)\n@misc{b}\n");
+    expect(folded("@comment\n{a note}\n@misc{b,year=2023}", 1)).toBe("@comment...}\n@misc{b,year=2023}");
+  });
+
   it("is not misled by a mention of a comment block in a value", () => {
     const text = "@misc{a,\n note={see\n x @comment{ y\n}}\n@misc{b,\n x=1\n}\n";
     expect(folded(text, 5)).toBe("@misc{a,\n note={see\n x @comment{ y\n}}\n@misc{b,...}\n");

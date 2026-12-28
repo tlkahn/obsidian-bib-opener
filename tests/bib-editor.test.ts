@@ -374,6 +374,17 @@ describe("brackets and folding", () => {
       expect(folds()).toBe(1);
     });
 
+    it("undo of a mass edit keeps the folds of all entries", () => {
+      editor.load(Array.from({ length: 500 }, (_, i) => `@misc{k${i},\n year=2023\n}\n`).join(""));
+      const found = [...editor.getText().matchAll(/2023/g)];
+      const changes = found.map(({ index }) => ({ from: index, to: index + 4, insert: "2024" }));
+      editor.view.dispatch({ changes, selection: { anchor: 0 }, userEvent: "input.replace.all" });
+      foldAll(editor.view);
+      undo(editor.view);
+      expect(editor.getText()).not.toContain("2024");
+      expect(folds()).toBe(500);
+    });
+
     it("replacing in all of them stays fast", () => {
       editor.load(Array.from({ length: 800 }, (_, i) => `@misc{k${i},\n year=2023\n}\n`).join(""));
       foldAll(editor.view);

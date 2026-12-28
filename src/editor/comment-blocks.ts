@@ -1,6 +1,6 @@
 import { StringStream } from "@codemirror/language";
 import type { Text } from "@codemirror/state";
-import { NEXT_ENTRY, startState, token } from "./bibtex-language";
+import { NEXT_ENTRY, startsEntry, startState, token } from "./bibtex-language";
 
 /** Numbers of the lines that start inside a @comment block, from `first` to `last`. */
 interface Block {
@@ -8,21 +8,45 @@ interface Block {
   last: number;
 }
 
-const cache = new WeakMap<Text, Block[]>();
+interface CommentBlocks {
+  /** In order, without overlap. */
+  inside: Block[];
+  /** Numbers of the lines with the "@comment" of a block. */
+  starts: Set<number>;
+}
+
+const cache = new WeakMap<Text, CommentBlocks>();
+
+function commentBlocks(doc: Text): CommentBlocks {
+  let blocks = cache.get(doc);
+  if (!blocks) cache.set(doc, (blocks = findBlocks(doc)));
+  return blocks;
+}
 
 /**
  * Whether a line starts inside a @comment block. A line such as "@misc{key," starts an entry whatever
  * comes before it, except there.
  */
 export function isInCommentBlock(doc: Text, lineNumber: number): boolean {
-  let blocks = cache.get(doc);
-  if (!blocks) cache.set(doc, (blocks = findBlocks(doc)));
-  return blocks.some(({ first, last }) => first <= lineNumber && lineNumber <= last);
+  const { inside } = commentBlocks(doc);
+  let [low, high] = [0, inside.length];
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (inside[middle]!.last < lineNumber) low = middle + 1;
+    else high = middle;
+  }
+  return low < inside.length && inside[low]!.first <= lineNumber;
+}
+
+/** Whether a line has an "@comment" that really starts a block, and is not a part of a value, for example. */
+export function startsCommentBlock(doc: Text, lineNumber: number): boolean {
+  return commentBlocks(doc).starts.has(lineNumber);
 }
 
 /** Runs the tokenizer only around the places that mention "@comment", because most files have none. */
-function findBlocks(doc: Text): Block[] {
-  const blocks: Block[] = [];
+function findBlocks(doc: Text): CommentBlocks {
+  const inside: Block[] = [];
+  const starts = new Set<number>();
   let state = startState();
   let next = 1; // The first line that has not been read. `state` belongs to its start, outside of blocks.
   for (const { index } of doc.toString().matchAll(/@comment/gi)) {
@@ -36,16 +60,17 @@ function findBlocks(doc: Text): Block[] {
     for (; number <= doc.lines; number++) {
       const isInside = state.type === "comment" && (state.mode === "comment" || state.mode === "open");
       if (isInside && block) block.last = number;
-      else if (isInside) blocks.push((block = { first: number, last: number }));
+      else if (isInside) inside.push((block = { first: number, last: number }));
       else if (number > mention) break;
       else block = null;
       const stream = new StringStream(doc.line(number).text, 4, 2);
       while (!stream.eol()) {
         stream.start = stream.pos;
         token(stream, state);
+        if (state.type === "comment" && startsEntry(stream, state)) starts.add(number);
       }
     }
     next = number;
   }
-  return blocks;
+  return { inside, starts };
 }
