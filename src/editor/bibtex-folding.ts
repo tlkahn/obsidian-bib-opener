@@ -4,19 +4,25 @@ import {
   EditorState,
   Prec,
   type Extension,
+  type Line,
   type SelectionRange,
   type StateEffect,
   type Text,
 } from "@codemirror/state";
 import { Decoration, EditorView, keymap, type DecorationSet } from "@codemirror/view";
 import { NEXT_ENTRY, startsEntry, startState, token } from "./bibtex-language";
-import { isInCommentBlock } from "./comment-blocks";
+import { isInCommentBlock, startsCommentBlock } from "./comment-blocks";
+
+/** Whether an entry or comment block starts at this line. Lines in a value or a comment can look the same. */
+function canStartFold(doc: Text, { number, text }: Line): boolean {
+  if (/^\s*@comment(?![\p{L}\p{M}\p{N}_-])/iu.test(text)) return startsCommentBlock(doc, number);
+  return NEXT_ENTRY.test(text) && !isInCommentBlock(doc, number);
+}
 
 /** The part of an entry that folding hides: from the end of its first line to its closing bracket. */
 export function entryFoldRange(doc: Text, lineStart: number): { from: number; to: number } | null {
   const first = doc.lineAt(lineStart);
-  // Other lines with "@" can be part of a value. Only the text before them would tell.
-  if (!NEXT_ENTRY.test(first.text) || isInCommentBlock(doc, first.number)) return null;
+  if (!canStartFold(doc, first)) return null;
 
   const state = startState();
   let opened = false;
@@ -26,11 +32,13 @@ export function entryFoldRange(doc: Text, lineStart: number): { from: number; to
     const stream = new StringStream(line.text, 4, 2);
     while (!stream.eol()) {
       stream.start = stream.pos;
+      const wasPending = state.mode === "open";
       const style = token(stream, state);
       // An open entry ends where the next one starts.
       if (startsEntry(stream, state) && number > first.number) return opened ? range(first.to, lastText) : null;
-      if (state.mode !== "outside") opened ||= state.mode !== "open";
-      else if (style !== null) return opened && number > first.number ? range(first.to, line.from + stream.pos - 1) : null;
+      opened ||= wasPending && /^[{(]/.test(stream.current());
+      if (state.mode !== "outside") continue;
+      if (style !== null) return opened && number > first.number ? range(first.to, line.from + stream.pos - 1) : null;
     }
     if (line.text.trim()) lastText = line.to;
   }
@@ -44,24 +52,36 @@ function range(from: number, to: number): { from: number; to: number } | null {
 /**
  * CodeMirror keeps a fold through changes, even if its text now means something else. Whoever deletes such
  * a fold would delete entries without having seen them. So a fold stays only if it is still the one that
- * folding its entry gives.
+ * folding its entry gives. It also opens when an end of a selection is in it. CodeMirror does that only
+ * for the main cursor.
  */
-const openOutdatedFolds = EditorState.transactionExtender.of((transaction) => {
-  const { changes, newDoc, startState } = transaction;
-  const folds = foldedRanges(startState);
-  if (!transaction.docChanged || folds.size === 0) return null;
-  const effects: StateEffect<unknown>[] = [];
-  const mapped = folds.map(changes);
-  folds.between(0, startState.doc.length, (oldFrom, oldTo) => {
-    const isTouched = changes.touchesRange(startState.doc.lineAt(oldFrom).from, oldTo);
-    // A change far above can put the first line into a comment block.
-    if (!isTouched && !isInCommentBlock(newDoc, newDoc.lineAt(changes.mapPos(oldFrom)).number)) return;
-    mapped.between(changes.mapPos(oldFrom, -1), changes.mapPos(oldTo, 1), (from, to) => {
-      const current = entryFoldRange(newDoc, newDoc.lineAt(from).from);
-      if (current?.from !== from || current.to !== to) effects.push(unfoldEffect.of({ from, to }));
+const openWrongFolds = EditorState.transactionExtender.of((transaction) => {
+  const { changes, newDoc, startState, docChanged, selection } = transaction;
+  if ((!docChanged && !selection) || foldedRanges(startState).size === 0) return null;
+  const folds = foldedRanges(startState).map(changes);
+  const wrong: { from: number; to: number }[] = [];
+
+  if (docChanged) {
+    const changed: { from: number; to: number }[] = [];
+    changes.iterChangedRanges((_from, _to, from, to) => void changed.push({ from, to }), true);
+    let next = 0; // Folds and changes are both in order, so one pass is enough.
+    folds.between(0, newDoc.length, (from, to) => {
+      const line = newDoc.lineAt(from);
+      while (next < changed.length && changed[next]!.to < line.from) next++;
+      const isTouched = next < changed.length && changed[next]!.from <= to;
+      // Text far below can belong to an entry that is not closed yet.
+      const isFinished = /[})]/.test(newDoc.sliceString(to, to + 1));
+      // A change far above can put the first line into a comment block or a value.
+      if (!isTouched && isFinished && canStartFold(newDoc, line)) return;
+      const current = entryFoldRange(newDoc, line.from);
+      if (current?.from !== from || current.to !== to) wrong.push({ from, to });
     });
-  });
-  return { effects };
+  }
+  if (selection) {
+    const ends = transaction.newSelection.ranges.flatMap(({ anchor, head }) => [anchor, head]);
+    wrong.push(...ends.map((end) => foldAround(folds, end)).filter((fold) => fold !== null));
+  }
+  return { effects: unfoldAll(wrong) };
 });
 
 /** Finds the fold that hides a position. The ends of a fold are visible. */
@@ -94,16 +114,8 @@ const keepCursorVisible = EditorState.transactionFilter.of((transaction) => {
   return [transaction, { selection: EditorSelection.create(ranges, selection.mainIndex), sequential: true }];
 });
 
-/** CodeMirror opens a fold when the main cursor enters it. This does the same for all other ends of selections. */
-const openFoldsAtCursors = EditorState.transactionExtender.of((transaction) => {
-  const folds = foldedRanges(transaction.startState).map(transaction.changes);
-  if (!transaction.selection || folds.size === 0) return null;
-  const touched = transaction.newSelection.ranges.flatMap(({ anchor, head }) => [anchor, head].map((end) => foldAround(folds, end)));
-  return { effects: unfoldAll(touched.filter((fold) => fold !== null)) };
-});
-
 function unfoldAll(folds: { from: number; to: number }[]): StateEffect<unknown>[] {
-  return [...new Map(folds.map((fold) => [fold.from, fold])).values()].map((fold) => unfoldEffect.of(fold));
+  return [...new Map(folds.map((fold) => [`${fold.from}-${fold.to}`, fold])).values()].map((fold) => unfoldEffect.of(fold));
 }
 
 /**
@@ -155,10 +167,9 @@ const lineCommandKeys = ["Alt-ArrowUp", "Alt-ArrowDown", "Shift-Alt-ArrowUp", "S
 
 export const bibtexFolding: Extension = [
   keepCursorVisible,
-  openFoldsAtCursors,
   revealBeforeEdit,
   Prec.high(keymap.of(lineCommandKeys.map((key) => ({ key, run: (view) => openFoldsNear(view, 1) })))),
   EditorView.domEventHandlers({ cut: openFoldBeforeCopy, copy: openFoldBeforeCopy }),
   foldService.of((state, lineStart) => entryFoldRange(state.doc, lineStart)),
-  openOutdatedFolds,
+  openWrongFolds,
 ];

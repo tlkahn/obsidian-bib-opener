@@ -20,13 +20,17 @@ export interface State {
   depth: number;
 }
 
+/** The bracket can follow on the next line. */
+const PENDING_ENTRY = /^@[\p{L}\p{M}\p{N}_-]+\s*(?:%|$)/u;
+
 const ENTRY = /^@[\p{L}\p{M}\p{N}_-]+\s*[{(]/u;
 
 /**
  * A line that starts a new entry even if the one above is still open. Wrapped values contain lines such as
- * "@smith (2020) shows". So with "(" or leading space, a key with "," or "=" has to follow.
+ * "@smith (2020) shows". So with "(" or leading space, a key with "," or "=" has to follow. "@comment" needs a
+ * "{", because everything after it would be hidden until its bracket closes.
  */
-export const NEXT_ENTRY = /^(?:@[\p{L}\p{M}\p{N}_-]+\s*(?:[{%]|$)|\s*@[\p{L}\p{M}\p{N}_-]+\s*[{(]\s*(?:[^\s,={}()"#%]+\s*(?:[,=]|$)|$))/u;
+export const NEXT_ENTRY = /^(?!\s*@comment(?![\p{L}\p{M}\p{N}_-])\s*(?:[^{\s]|$))(?:@[\p{L}\p{M}\p{N}_-]+\s*(?:[{%]|$)|\s*@[\p{L}\p{M}\p{N}_-]+\s*[{(]\s*(?:[^\s,={}()"#%]+\s*(?:[,=]|$)|$))/iu;
 
 export const startState = (): State => ({ mode: "outside", type: "", close: "}", depth: 0 });
 
@@ -78,15 +82,15 @@ function outside(stream: StringStream, state: State): string {
     }
     return "comment";
   }
-  const startsLine = stream.string.slice(0, stream.pos).trim() === "";
-  if (stream.match(ENTRY, false) || (startsLine && stream.match(/^@[\p{L}\p{M}\p{N}_-]+\s*(?:%|$)/u, false))) {
+  if (stream.match(ENTRY, false) || stream.match(PENDING_ENTRY, false)) {
     stream.match(/^@[\p{L}\p{M}\p{N}_-]+/u);
     state.type = stream.current().slice(1).toLowerCase();
     state.mode = "open";
     return "keyword";
   }
   stream.next();
-  while (!stream.eol() && stream.peek() !== "%" && !stream.match(ENTRY, false)) stream.next();
+  const startsBlock = () => stream.match(ENTRY, false) || stream.match(PENDING_ENTRY, false);
+  while (!stream.eol() && stream.peek() !== "%" && !startsBlock()) stream.next();
   return "comment";
 }
 
@@ -181,6 +185,6 @@ export const bibtexLanguage = StreamLanguage.define<State>({
   token,
   languageData: {
     // No quotes: closing them by itself would damage \"o.
-    closeBrackets: { brackets: ["{", "("] },
+    closeBrackets: { brackets: ["{", "("], before: ")]}:;>," },
   },
 });

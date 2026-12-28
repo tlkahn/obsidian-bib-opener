@@ -9,6 +9,9 @@ import { RangeSet, RangeValue, StateEffect, StateField, type ChangeSet, type Edi
 export type LineBreak = "\n" | "\r\n" | "\r";
 
 class BreakMark extends RangeValue {
+  // Text typed at either side of the line break does not become part of the mark.
+  startSide = 1;
+  endSide = -1;
   constructor(readonly lineBreak: LineBreak) {
     super();
   }
@@ -77,12 +80,28 @@ export function writeLineBreaks(state: EditorState): string {
 /** Replaces all line breaks. */
 export const setLineBreaks = StateEffect.define<LineBreaks>();
 
-/**
- * Moves the marks in one pass. RangeSet.map would also keep a mark if its line break was replaced, and it
- * takes seconds for thousands of changes.
- */
+/** Above this many changes, building all marks anew is faster than mapping them. */
+const MANY_CHANGES = 100;
+
 function mapMarks(marks: RangeSet<BreakMark>, changes: ChangeSet): RangeSet<BreakMark> {
   if (marks.size === 0) return marks;
+  const removed: { from: number; to: number }[] = [];
+  let count = 0;
+  changes.iterChangedRanges((from, to) => {
+    count++;
+    if (from < to) removed.push({ from, to });
+  });
+  if (count > MANY_CHANGES) return rebuildMarks(marks, changes);
+  // The undo history keeps a version for every key press. Mapping shares most of the marks between them.
+  // It would also keep a mark if its line break was replaced and not just deleted. So those go first.
+  for (const { from, to } of removed) {
+    marks = marks.update({ filterFrom: from, filterTo: to, filter: (at) => at < from || at >= to });
+  }
+  return marks.map(changes);
+}
+
+/** Moves the marks in one pass. */
+function rebuildMarks(marks: RangeSet<BreakMark>, changes: ChangeSet): RangeSet<BreakMark> {
   const mapped: Range<BreakMark>[] = [];
   const cursor = marks.iter();
   let shift = 0;

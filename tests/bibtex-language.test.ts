@@ -130,6 +130,13 @@ describe("comments", () => {
   });
 });
 
+it("knows an entry behind another one, with the bracket on the next line", () => {
+  for (const between of [" ", " and ", ""]) {
+    const seen = styled(`@misc{a}${between}@book\n{b}`).filter((part) => /^(?:keyword|labelName)/.test(part));
+    expect(seen).toEqual(["keyword:@misc", "labelName:a", "keyword:@book", "labelName:b"]);
+  }
+});
+
 it("knows entry types with accents", () => {
   const seen = styled("@misc{open,\n@th\u00e8se{k,\n year=2024\n}\n@the\u0300se{l}");
   expect(seen.filter((part) => /^(?:keyword|labelName)/.test(part))).toEqual([
@@ -140,6 +147,19 @@ it("knows entry types with accents", () => {
     "keyword:@the\u0300se",
     "labelName:l",
   ]);
+});
+
+describe("@comment", () => {
+  const keysOf = (text: string) => styled(text).filter((part) => part.startsWith("labelName"));
+
+  it.each(["@comment(", "@comment", "@comment % x"])("%s in a value does not hide the entries below", (line) => {
+    const text = `@misc{a,\n note={Example:\n${line}\n}}\n@misc{b,year=2024}\n@misc{c, note={1) Read}}`;
+    expect(keysOf(text)).toEqual(["labelName:a", "labelName:b", "labelName:c"]);
+  });
+
+  it("can follow text, with the bracket on the next line", () => {
+    expect(keysOf("comment @comment\n{\n@misc{hidden,\n x=1\n}\n}\n@misc{active}")).toEqual(["labelName:active"]);
+  });
 });
 
 describe("percent signs before the key", () => {
