@@ -1,13 +1,22 @@
 import { foldedRanges, foldEffect, foldService, StringStream, unfoldEffect } from "@codemirror/language";
-import { EditorSelection, EditorState, Prec, type Extension, type StateEffect, type Text } from "@codemirror/state";
-import { keymap, type EditorView } from "@codemirror/view";
-import { NEXT_ENTRY, startState, token } from "./bibtex-language";
+import {
+  EditorSelection,
+  EditorState,
+  Prec,
+  type Extension,
+  type SelectionRange,
+  type StateEffect,
+  type Text,
+} from "@codemirror/state";
+import { Decoration, EditorView, keymap, type DecorationSet } from "@codemirror/view";
+import { NEXT_ENTRY, startsEntry, startState, token } from "./bibtex-language";
+import { isInCommentBlock } from "./comment-blocks";
 
 /** The part of an entry that folding hides: from the end of its first line to its closing bracket. */
 export function entryFoldRange(doc: Text, lineStart: number): { from: number; to: number } | null {
   const first = doc.lineAt(lineStart);
   // Other lines with "@" can be part of a value. Only the text before them would tell.
-  if (!NEXT_ENTRY.test(first.text)) return null;
+  if (!NEXT_ENTRY.test(first.text) || isInCommentBlock(doc, first.number)) return null;
 
   const state = startState();
   let opened = false;
@@ -19,8 +28,7 @@ export function entryFoldRange(doc: Text, lineStart: number): { from: number; to
       stream.start = stream.pos;
       const style = token(stream, state);
       // An open entry ends where the next one starts.
-      const startsNext = style === "keyword" || (state.type === "comment" && state.mode === "open");
-      if (startsNext && number > first.number) return opened ? range(first.to, lastText) : null;
+      if (startsEntry(stream, state) && number > first.number) return opened ? range(first.to, lastText) : null;
       if (state.mode !== "outside") opened ||= state.mode !== "open";
       else if (style !== null) return opened && number > first.number ? range(first.to, line.from + stream.pos - 1) : null;
     }
@@ -54,31 +62,63 @@ const openOutdatedFolds = EditorState.transactionExtender.of((transaction) => {
   return { effects };
 });
 
-/** A cursor inside a fold would edit text that nobody sees. It moves to the end of the visible line. */
+/** Finds the fold that hides a position. The ends of a fold are visible. */
+function foldAround(folds: DecorationSet, position: number): { from: number; to: number } | null {
+  let found: { from: number; to: number } | null = null;
+  folds.between(position, position, (from, to) => {
+    if (from < position && position < to) found = { from, to };
+  });
+  return found;
+}
+
+/**
+ * A cursor inside a new fold would edit text that nobody sees. It moves to the end of the visible line. A
+ * selection that ends in the fold becomes a cursor too: moving its end would select more than before.
+ */
 const keepCursorVisible = EditorState.transactionFilter.of((transaction) => {
   const folded = transaction.effects.flatMap((effect) => (effect.is(foldEffect) ? [effect.value] : []));
   if (folded.length === 0) return transaction;
+  const folds = Decoration.set(folded.map(({ from, to }) => Decoration.replace({}).range(from, to)), true);
+  const visible = (position: number) => foldAround(folds, position)?.from ?? position;
   const selection = transaction.newSelection;
-  const visible = (position: number) => folded.find(({ from, to }) => from < position && position < to)?.from ?? position;
-  if (selection.ranges.every(({ anchor, head }) => visible(anchor) === anchor && visible(head) === head)) return transaction;
-  const ranges = selection.ranges.map(({ anchor, head }) => EditorSelection.range(visible(anchor), visible(head)));
+  const isVisible = ({ anchor, head }: SelectionRange) => visible(anchor) === anchor && visible(head) === head;
+  if (selection.ranges.every(isVisible)) return transaction;
+  const ranges = selection.ranges.map((range) => {
+    if (isVisible(range)) return range;
+    // Right behind the fold, Backspace would delete hidden text.
+    const hiding = foldAround(folds, range.anchor);
+    return EditorSelection.cursor(hiding && range.head === hiding.to ? hiding.from : visible(range.head));
+  });
   return [transaction, { selection: EditorSelection.create(ranges, selection.mainIndex), sequential: true }];
 });
 
-/** Commands for whole lines would cut a folded entry apart. So they only open the folds at first. */
-function openFoldsAround(view: EditorView): boolean {
+/** CodeMirror opens a fold when the main cursor enters it. This does the same for all other ends of selections. */
+const openFoldsAtCursors = EditorState.transactionExtender.of((transaction) => {
+  const folds = foldedRanges(transaction.startState).map(transaction.changes);
+  if (!transaction.selection || folds.size === 0) return null;
+  const touched = transaction.newSelection.ranges.flatMap(({ anchor, head }) => [anchor, head].map((end) => foldAround(folds, end)));
+  return { effects: unfoldAll(touched.filter((fold) => fold !== null)) };
+});
+
+function unfoldAll(folds: { from: number; to: number }[]): StateEffect<unknown>[] {
+  return [...new Map(folds.map((fold) => [fold.from, fold])).values()].map((fold) => unfoldEffect.of(fold));
+}
+
+/**
+ * Commands for whole lines would cut a folded entry apart. So they only open the folds at first.
+ * @param margin how many lines above and below the selection the command touches
+ */
+function openFoldsNear(view: EditorView, margin: number): boolean {
   const { doc, selection } = view.state;
-  const effects: StateEffect<unknown>[] = [];
-  foldedRanges(view.state).between(0, doc.length, (from, to) => {
-    const isNear = selection.ranges.some((range) => {
-      const above = Math.max(doc.lineAt(range.from).number - 1, 1);
-      const below = Math.min(doc.lineAt(range.to).number + 1, doc.lines);
-      return from <= doc.line(below).to && to >= doc.line(above).from;
-    });
-    if (isNear) effects.push(unfoldEffect.of({ from, to }));
-  });
-  if (effects.length === 0) return false;
-  view.dispatch({ effects });
+  const folds = foldedRanges(view.state);
+  const near: { from: number; to: number }[] = [];
+  for (const range of selection.ranges) {
+    const above = doc.line(Math.max(doc.lineAt(range.from).number - margin, 1));
+    const below = doc.line(Math.min(doc.lineAt(range.to).number + margin, doc.lines));
+    folds.between(above.from, below.to, (from, to) => void near.push({ from, to }));
+  }
+  if (near.length === 0) return false;
+  view.dispatch({ effects: unfoldAll(near) });
   return true;
 }
 
@@ -86,7 +126,16 @@ const lineCommandKeys = ["Alt-ArrowUp", "Alt-ArrowDown", "Shift-Alt-ArrowUp", "S
 
 export const bibtexFolding: Extension = [
   keepCursorVisible,
-  Prec.high(keymap.of(lineCommandKeys.map((key) => ({ key, run: openFoldsAround })))),
+  openFoldsAtCursors,
+  Prec.high(keymap.of(lineCommandKeys.map((key) => ({ key, run: (view) => openFoldsNear(view, 1) })))),
+  EditorView.domEventHandlers({
+    // Without a selection, "cut" takes the whole line.
+    cut: (event, view) => {
+      const opened = view.state.selection.ranges.every(({ empty }) => empty) && openFoldsNear(view, 0);
+      if (opened) event.preventDefault();
+      return opened;
+    },
+  }),
   foldService.of((state, lineStart) => entryFoldRange(state.doc, lineStart)),
   openOutdatedFolds,
 ];
