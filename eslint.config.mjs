@@ -15,6 +15,6 @@ export default defineConfig(
     },
   },
   ...obsidianmd.configs.recommended,
-  // Only a warning by default, but a release without these fields does not work.
-  { files: ["manifest.json"], rules: { "obsidianmd/validate-manifest": "error" } },
+  // Only a warning by default, but a release needs these fields. The id can never change later.
+  { files: ["manifest.json"], rules: { "obsidianmd/validate-manifest": ["error", { checkId: true }] } },
 );

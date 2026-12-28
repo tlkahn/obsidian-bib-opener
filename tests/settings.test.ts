@@ -70,6 +70,22 @@ describe("plugin settings", () => {
     expect(hasNumbers(view)).toBe(false);
   });
 
+  it("are drawn again after a reload, but only while the tab is open", async () => {
+    await plugin.onload();
+    const tab = mock.settingTabs[0]!;
+    const value = () => Setting.toggles.get("Line numbers")?.value;
+    await plugin.onExternalSettingsChange();
+    expect(value()).toBeUndefined();
+    tab.display();
+    mock.data = { lineWrapping: true, lineNumbers: false };
+    await plugin.onExternalSettingsChange();
+    expect(value()).toBe(false);
+    tab.hide();
+    mock.data = { lineWrapping: true, lineNumbers: true };
+    await plugin.onExternalSettingsChange();
+    expect(value()).toBe(false);
+  });
+
   it("say so if they cannot be saved", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     await plugin.onload();

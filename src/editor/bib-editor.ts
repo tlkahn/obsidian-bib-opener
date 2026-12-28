@@ -67,13 +67,10 @@ export class BibEditor {
   /** Applies to the open file and to all files that are loaded later. */
   configure(options: EditorOptions): void {
     this.options = options;
-    const { state, scrollDOM } = this.view;
-    const line = this.view.lineBlockAt(state.selection.main.head);
-    const isVisible = line.bottom > scrollDOM.scrollTop && line.top < scrollDOM.scrollTop + scrollDOM.clientHeight;
     this.view.dispatch({
       effects: this.optionSlot.reconfigure(optionExtensions(options)),
       // Without wrapping, the cursor can be far to the right.
-      scrollIntoView: isVisible,
+      scrollIntoView: this.isCursorVisible(),
     });
   }
 
@@ -81,6 +78,7 @@ export class BibEditor {
   load(content: string): void {
     this.staleDrag = true;
     this.view.setState(this.createState(content));
+    this.view.scrollDOM.scrollTo?.(0, 0); // The old file could have been scrolled. jsdom has no scrollTo.
   }
 
   /**
@@ -136,6 +134,14 @@ export class BibEditor {
 
   destroy(): void {
     this.view.destroy();
+  }
+
+  private isCursorVisible(): boolean {
+    const { scrollDOM, state } = this.view;
+    if (scrollDOM.clientHeight === 0) return false; // A tab in the background
+    const cursor = this.view.coordsAtPos(state.selection.main.head);
+    const window = scrollDOM.getBoundingClientRect();
+    return !!cursor && cursor.bottom > window.top && cursor.top < window.bottom;
   }
 
   private createState(content: string): EditorState {

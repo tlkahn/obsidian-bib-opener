@@ -81,6 +81,7 @@ export class PluginSettingTab {
     readonly plugin: unknown,
   ) {}
   display() {}
+  hide() {}
 }
 
 export class Toggle {

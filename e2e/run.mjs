@@ -338,6 +338,35 @@ async function mainCases() {
       assert.deepEqual(seen, { wide: true, inside: true });
     });
 
+    await check("the reading position stays when a setting changes, and a file opens at its start", async () => {
+      await open("long.bib", { focus: true });
+      const seen = await o.run(async () => {
+        const plugin = app.plugins.plugins["bib-opener"];
+        const view = cm();
+        view.dom.style.height = "60px"; // So that the wrapped line is higher than the window
+        view.dispatch({ selection: { anchor: 25 } });
+        await sleep(200);
+        view.scrollDOM.scrollTop = 80;
+        await sleep(200);
+        const before = view.scrollDOM.scrollTop;
+        await plugin.changeSettings({ lineWrapping: true, lineNumbers: false });
+        await sleep(300);
+        const after = view.scrollDOM.scrollTop;
+        view.dom.style.height = "";
+        await plugin.changeSettings({ lineWrapping: false, lineNumbers: true });
+        view.scrollDOM.scrollLeft = 900;
+        await sleep(200);
+        const sideways = view.scrollDOM.scrollLeft;
+        app.workspace.activeLeaf.view.setViewData(view.state.doc.toString().replace("{k,", "{b,"), true);
+        await sleep(300);
+        const opened = view.scrollDOM.scrollLeft;
+        app.workspace.activeLeaf.view.setViewData(view.state.doc.toString().replace("{b,", "{k,"), true);
+        await plugin.changeSettings({ lineWrapping: true, lineNumbers: true });
+        return { scrolled: before > 0, kept: Math.abs(after - before) < 5, sideways: sideways > 0, opened };
+      });
+      assert.deepEqual(seen, { scrolled: true, kept: true, sideways: true, opened: 0 });
+    });
+
     await check("the commands are not offered in a note", async () => {
       const offered = await o.run(async () => {
         await app.workspace.getLeaf(false).openFile(file("note.md"), { active: true });

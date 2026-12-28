@@ -16,6 +16,8 @@ export function readSettings(data: unknown): BibSettings {
 }
 
 export class BibSettingTab extends PluginSettingTab {
+  private isOpen = false;
+
   constructor(
     app: App,
     plugin: Plugin,
@@ -25,7 +27,18 @@ export class BibSettingTab extends PluginSettingTab {
     super(app, plugin);
   }
 
+  /** Shows the current values if the tab is open. */
+  refresh(): void {
+    if (this.isOpen) this.display();
+  }
+
+  hide(): void {
+    this.isOpen = false;
+    super.hide();
+  }
+
   display(): void {
+    this.isOpen = true;
     this.containerEl.empty();
     this.addSwitch("lineWrapping", "Wrap long lines", "Turn this off to scroll sideways instead.");
     this.addSwitch("lineNumbers", "Line numbers", "Show line numbers next to the text.");
