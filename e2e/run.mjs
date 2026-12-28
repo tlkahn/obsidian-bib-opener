@@ -1,0 +1,226 @@
+// End-to-end check: npm run e2e. Needs a desktop Obsidian. Two instances run side by side.
+import assert from "node:assert/strict";
+import { readFile, stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { startObsidian } from "./obsidian.mjs";
+
+const BIB = "@article{knuth1984,\n  title = {Literate Programming},\n  year = 1984\n}\n";
+const META = 4;
+let failed = 0;
+
+async function check(name, body) {
+  try {
+    await body();
+    console.log(`ok    ${name}`);
+  } catch (error) {
+    failed++;
+    console.log(`FAIL  ${name}\n      ${String(error.message).split("\n").slice(0, 12).join("\n      ")}`);
+  }
+}
+
+async function mainCases() {
+  const files = {
+    "refs.bib": BIB,
+    "crlf.bib": BIB.replaceAll("\n", "\r\n"),
+    "mixed.bib": "@misc{a,\r\n}\n",
+    "other.bib": "@misc{other,\n}\n",
+    "note.md": "[[refs.bib]]\n",
+  };
+  const o = await startObsidian({ files });
+  const disk = (name) => readFile(join(o.vault, name), "utf8");
+  const open = (name, state) =>
+    o.run(async (n, s) => app.workspace.getLeaf(false).openFile(file(n), { active: true, eState: s }), name, state);
+  try {
+    await o.run(() => app.plugins.enablePlugin("bib-opener"));
+
+    await check("a link opens the file in the editor view, and opening does not write", async () => {
+      const before = (await stat(join(o.vault, "refs.bib"))).mtimeMs;
+      const seen = await o.run(async () => {
+        await app.workspace.openLinkText("refs.bib", "note.md");
+        await sleep(2500);
+        const { view } = app.workspace.activeLeaf;
+        return { type: view.getViewType(), text: view.getViewData(), title: view.getDisplayText() };
+      });
+      assert.deepEqual(seen, { type: "bib-opener", text: BIB, title: "refs" });
+      assert.equal((await stat(join(o.vault, "refs.bib"))).mtimeMs, before);
+    });
+
+    await check("typed text is saved by itself", async () => {
+      await open("refs.bib", { focus: true });
+      await o.insertText("% note ");
+      await o.run(() => sleep(2600));
+      assert.equal(await disk("refs.bib"), "% note " + BIB);
+    });
+
+    await check("undo reaches the disk too", async () => {
+      await o.press("z", "KeyZ", 90, META);
+      await o.run(() => sleep(2600));
+      assert.equal(await disk("refs.bib"), BIB);
+    });
+
+    await check("CRLF and mixed files keep their line endings after an edit", async () => {
+      for (const name of ["crlf.bib", "mixed.bib"]) {
+        await open(name, { focus: true });
+        await o.insertText("%");
+        await o.run(() => app.workspace.activeLeaf.view.save());
+        assert.equal(await disk(name), "%" + files[name]);
+      }
+    });
+
+    await check("switching files saves the first and undo cannot leak into the second", async () => {
+      await open("refs.bib", { focus: true });
+      await o.insertText("X");
+      await open("other.bib", { focus: true });
+      await o.press("z", "KeyZ", 90, META);
+      await o.run(() => sleep(300));
+      assert.equal(await disk("refs.bib"), "X" + BIB);
+      assert.equal(await disk("other.bib"), files["other.bib"]);
+      assert.equal(await o.run(() => cm().state.doc.toString()), files["other.bib"]);
+    });
+
+    await check("an external change is merged into unsaved edits and keeps the cursor", async () => {
+      await open("other.bib", { line: 1, focus: true });
+      await o.insertText("% mine");
+      await writeFile(join(o.vault, "other.bib"), files["other.bib"] + "% theirs\n");
+      await o.run(() => sleep(3500));
+      const expected = "@misc{other,\n% mine}\n% theirs\n";
+      assert.equal(await disk("other.bib"), expected);
+      const seen = await o.run(() => ({ text: cm().state.doc.toString(), head: cm().state.selection.main.head }));
+      assert.deepEqual(seen, { text: expected, head: "@misc{other,\n% mine".length });
+    });
+
+    await check("undo after an external change cannot damage another entry", async () => {
+      const entry = (key, year) => `@book{${key},\n year={${year}}\n}\n`;
+      await writeFile(join(o.vault, "other.bib"), entry("a", 2023));
+      await o.run(() => sleep(500));
+      await open("other.bib", { line: 1, focus: true });
+      await o.press("Delete", "Delete", 46);
+      await o.run(() => app.workspace.activeLeaf.view.save());
+      const synced = `% sync\n${await disk("other.bib")}${entry("b", 2024)}`;
+      await writeFile(join(o.vault, "other.bib"), synced);
+      await o.run(() => sleep(1000));
+      await o.press("z", "KeyZ", 90, META);
+      await o.run(() => app.workspace.activeLeaf.view.save());
+      assert.equal(await disk("other.bib"), synced);
+    });
+
+    await check("typing at the end of a CRLF line in a mixed file keeps the line break whole", async () => {
+      await writeFile(join(o.vault, "mixed.bib"), files["mixed.bib"]);
+      await o.run(() => sleep(500));
+      await open("mixed.bib", { focus: true });
+      await o.press("End", "End", 35);
+      await o.insertText("Z");
+      await o.run(() => app.workspace.activeLeaf.view.save());
+      assert.equal(await disk("mixed.bib"), "@misc{a,Z\r\n}\n");
+      await writeFile(join(o.vault, "mixed.bib"), "%" + files["mixed.bib"]);
+      await o.run(() => sleep(500));
+    });
+
+    await check("closing the tab saves pending edits", async () => {
+      await open("mixed.bib", { line: 0, focus: true });
+      await o.insertText("Y");
+      await o.run(async () => {
+        app.workspace.activeLeaf.detach();
+        await sleep(500);
+      });
+      assert.equal(await disk("mixed.bib"), "Y%" + files["mixed.bib"]);
+    });
+
+    await check("Cmd+F opens the search panel", async () => {
+      await open("crlf.bib", { focus: true });
+      await o.press("f", "KeyF", 70, META);
+      assert.equal(await o.run(() => !!document.querySelector(".bib-opener-view .cm-search")), true);
+      if (process.env.E2E_SHOTS) await o.screenshot(join(process.env.E2E_SHOTS, "search.png"));
+      await o.press("Escape", "Escape", 27);
+      assert.equal(await o.run(() => !!document.querySelector(".bib-opener-view .cm-search")), false);
+    });
+
+    await check("replace all writes a LaTeX command literally", async () => {
+      await writeFile(join(o.vault, "other.bib"), "title={foo foo}\n");
+      await o.run(() => sleep(500));
+      await open("other.bib", { line: 0, focus: true });
+      await o.press("f", "KeyF", 70, META);
+      await o.insertText("foo");
+      await o.press("Tab", "Tab", 9);
+      const matches = await o.run(() => {
+        const field = cm().dom.querySelector(".cm-search [name=replace]");
+        field.focus();
+        return cm().dom.querySelectorAll(".cm-searchMatch").length;
+      });
+      await o.insertText("\\textit{Bar}");
+      await o.run(async () => {
+        cm().dom.querySelector(".cm-search [name=replace]").dispatchEvent(new Event("change"));
+        cm().dom.querySelector(".cm-search [name=replaceAll]").click();
+        await app.workspace.activeLeaf.view.save();
+      });
+      assert.equal(matches, 2);
+      assert.equal(await disk("other.bib"), "title={\\textit{Bar} \\textit{Bar}}\n");
+    });
+
+    await check("caret, selection and panels follow the dark theme", async () => {
+      await o.run(async () => {
+        app.changeTheme("obsidian");
+        await sleep(300);
+      });
+      await open("refs.bib", { focus: true });
+      await o.press("a", "KeyA", 65, META);
+      await o.press("f", "KeyF", 70, META);
+      await o.run(() => sleep(200));
+      if (process.env.E2E_SHOTS) await o.screenshot(join(process.env.E2E_SHOTS, "dark.png"));
+      const seen = await o.run(() => {
+        const probe = document.body.createDiv();
+        const resolve = (name) => {
+          probe.style.color = `var(${name})`;
+          return getComputedStyle(probe).color;
+        };
+        const style = (selector) => getComputedStyle(cm().dom.querySelector(selector));
+        const seen = {
+          caret: [style(".cm-cursor").borderLeftColor, resolve("--caret-color")],
+          selection: [style(".cm-selectionBackground").backgroundColor, resolve("--text-selection")],
+          panel: [style(".cm-panels").backgroundColor, resolve("--background-secondary")],
+          button: [style(".cm-button").color, resolve("--text-normal")],
+          field: [style(".cm-textfield").color, resolve("--text-normal")],
+        };
+        probe.remove();
+        return seen;
+      });
+      for (const [part, [actual, expected]] of Object.entries(seen)) assert.equal(actual, expected, part);
+    });
+  } finally {
+    await o.stop();
+  }
+}
+
+async function clashCase() {
+  const claim = `const o = require("obsidian");
+    class V extends o.TextFileView { getViewType() { return "claim"; } getViewData() { return this.data; } setViewData() {} clear() {} }
+    module.exports = class extends o.Plugin { onload() { this.registerView("claim", (l) => new V(l)); this.registerExtensions(["bib"], "claim"); } };`;
+  const o = await startObsidian({ files: { "refs.bib": BIB }, extraPlugins: { claim } });
+  try {
+    await check("a clash with another plugin shows a notice, and the way out works", async () => {
+      const seen = await o.run(async () => {
+        await app.plugins.enablePlugin("claim");
+        await app.plugins.enablePlugin("bib-opener");
+        const notice = document.querySelector(".notice")?.textContent ?? "";
+        const loaded = !!app.plugins.plugins["bib-opener"];
+        await app.plugins.disablePlugin("claim");
+        await app.plugins.disablePlugin("bib-opener");
+        await app.plugins.enablePlugin("bib-opener");
+        return { notice, loaded, owner: app.viewRegistry.typeByExtension.bib };
+      });
+      assert.match(seen.notice, /another plugin already opens \.bib files/);
+      assert.equal(seen.loaded, true);
+      assert.equal(seen.owner, "bib-opener");
+    });
+  } finally {
+    await o.stop();
+  }
+}
+
+for (const result of await Promise.allSettled([mainCases(), clashCase()])) {
+  if (result.status === "rejected") {
+    failed++;
+    console.log(`FAIL  ${result.reason.stack}`);
+  }
+}
+process.exit(failed ? 1 : 0);

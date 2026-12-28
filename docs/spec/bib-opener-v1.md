@@ -18,7 +18,8 @@ Checked against Obsidian 1.12.7 in an isolated instance on 2026-12-28.
 | `registerExtensions(["bib"], ...)` throws when another plugin has already claimed the extension | Must be caught and explained to the user, not crash `onload` |
 | `setViewData(data, clear)` receives raw text with CRLF intact; CodeMirror normalises line breaks to LF by default | The line separator must be detected and restored |
 | Obsidian strips a UTF-8 BOM before the plugin sees the text | A BOM is lost on the first save. Accepted, and documented |
-| Obsidian does not call `clear()` when the view switches files; it calls `setViewData(data, true)` | Undo history must be reset there, or undo could write one file's content into another |
+| On a file switch Obsidian calls `setViewData(data, true)`. It calls `clear()` only when the old file had unsaved edits, right after taking the text | Undo history must be reset in `setViewData`, or undo could write one file's content into another |
+| Obsidian merges external changes into unsaved edits, and flushes pending edits on file switch and tab close | The plugin relies on this and adds no save logic of its own |
 | Link and search navigation arrives through `setEphemeralState`, for example `{line: 2}` or `{focus: true}` | Opening at a line can use the standard mechanism |
 
 ## Milestones

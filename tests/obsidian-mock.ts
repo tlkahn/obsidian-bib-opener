@@ -1,0 +1,45 @@
+/** The small part of the Obsidian API that the plugin uses. The end-to-end check covers the real one. */
+export const notices: string[] = [];
+
+export class Notice {
+  constructor(message: string) {
+    notices.push(message);
+  }
+}
+
+type KeyHandler = (event: KeyboardEvent) => false | void;
+
+export class Scope {
+  readonly keys = new Map<string, KeyHandler>();
+  constructor(readonly parent?: unknown) {}
+  register(modifiers: string[], key: string, handler: KeyHandler) {
+    this.keys.set([...modifiers, key].join("+"), handler);
+  }
+}
+
+export class TextFileView {
+  app = { scope: new Scope() };
+  scope: Scope | null = null;
+  contentEl = Object.assign(document.createElement("div"), {
+    addClass(this: HTMLElement, name: string) {
+      this.classList.add(name);
+    },
+  });
+  file: { basename: string } | null = null;
+  requestSave = () => {};
+  ephemeral: unknown[] = [];
+  constructor(readonly leaf: unknown) {}
+  async onClose() {}
+  setEphemeralState(state: unknown) {
+    this.ephemeral.push(state);
+  }
+}
+
+export class Plugin {
+  constructor(
+    readonly app: unknown,
+    readonly manifest: { name: string },
+  ) {}
+  registerView(_type: string, _create: (leaf: unknown) => unknown) {}
+  registerExtensions(_extensions: string[], _type: string) {}
+}

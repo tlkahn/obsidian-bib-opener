@@ -1,0 +1,145 @@
+import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { highlightSelectionMatches, openSearchPanel, searchKeymap } from "@codemirror/search";
+import { Annotation, Compartment, EditorSelection, EditorState, type ChangeSet } from "@codemirror/state";
+import { drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
+import { lineBreaks, readLineBreaks, setLineBreaks, writeLineBreaks } from "./line-breaks";
+import { literalSearch } from "./literal-search";
+import { mapSelection, outOfLetters, safeSelection } from "./safe-selection";
+import { fieldFinder, lineChanges } from "./text-change";
+import { obsidianTheme } from "./theme";
+
+/** Marks changes that come from the file and not from the user. */
+const fromFile = Annotation.define<boolean>();
+
+/**
+ * Where to continue after the file has changed. Only the main selection stays, because further cursors
+ * could end up in other entries, where the user does not expect to type.
+ */
+function selectionAfterUpdate({ doc, selection: { main } }: EditorState, changes: ChangeSet, text: string): EditorSelection {
+  const before = doc.toString();
+  const find = fieldFinder(before, text);
+  if (!main.empty) {
+    const found = find.selection(main.from, main.to);
+    if (found) {
+      const isForward = main.anchor < main.head;
+      return isForward ? EditorSelection.single(found.from, found.to) : EditorSelection.single(found.to, found.from);
+    }
+  }
+  // Typing would replace a selection, so if it is not certain, only a cursor stays.
+  const head = find.cursor(main.head, !main.empty && main.head === main.to ? "end" : undefined);
+  if (head) return EditorSelection.single(head.position);
+  return mapSelection(EditorSelection.create([EditorSelection.cursor(main.head)]), changes);
+}
+
+/** The CodeMirror side of the view. It knows nothing about Obsidian. */
+export class BibEditor {
+  readonly view: EditorView;
+  private readonly history = new Compartment();
+  /** The text has been replaced since the user started to drag a part of it. */
+  private staleDrag = false;
+  private dragging = false;
+
+  /** @param onChange called after every edit by the user, and not after `load` or `update` */
+  constructor(
+    parent: HTMLElement,
+    private readonly onChange: () => void,
+  ) {
+    this.view = new EditorView({ parent, state: this.createState("") });
+  }
+
+  /** Show another file. Cursor and undo history start fresh. */
+  load(content: string): void {
+    this.staleDrag = true;
+    this.view.setState(this.createState(content));
+  }
+
+  /**
+   * Show new content of the same file. The cursor stays where it was in the text. The undo history ends:
+   * BibTeX repeats lines so often that an old undo step could be applied to the wrong entry.
+   */
+  update(content: string): void {
+    if (content === this.getText()) return;
+    const { text, breaks } = readLineBreaks(content);
+    const { state } = this.view;
+    const { doc } = state;
+    const changes = state.changes(lineChanges(doc.toString(), text));
+    this.staleDrag = true;
+    this.view.dispatch({
+      changes,
+      selection: outOfLetters(selectionAfterUpdate(state, changes, text), text),
+      effects: [setLineBreaks.of(breaks), this.history.reconfigure([])],
+      annotations: fromFile.of(true),
+    });
+    this.view.dispatch({ effects: this.history.reconfigure(history()) });
+  }
+
+  /** The content as it belongs on disk, with the line breaks of the loaded file. */
+  getText(): string {
+    return writeLineBreaks(this.view.state);
+  }
+
+  /** @param line zero-based, as in Obsidian's ephemeral state. Clamped to the document. */
+  goToLine(line: number): void {
+    const { doc } = this.view.state;
+    const { from } = doc.line(Math.min(Math.max(line + 1, 1), doc.lines));
+    this.view.dispatch({ selection: { anchor: from }, effects: EditorView.scrollIntoView(from, { y: "center" }) });
+  }
+
+  openSearch(): void {
+    openSearchPanel(this.view);
+  }
+
+  focus(): void {
+    this.view.focus();
+  }
+
+  destroy(): void {
+    this.view.destroy();
+  }
+
+  private createState(content: string): EditorState {
+    const { text, breaks } = readLineBreaks(content);
+    return EditorState.create({
+      doc: text,
+      extensions: [
+        obsidianTheme,
+        lineBreaks(breaks),
+        lineNumbers(),
+        this.history.of(history()),
+        drawSelection(),
+        highlightActiveLine(),
+        highlightSelectionMatches(),
+        literalSearch,
+        safeSelection,
+        EditorView.lineWrapping,
+        keymap.of([...searchKeymap, ...historyKeymap, ...defaultKeymap, indentWithTab]),
+        EditorView.domEventHandlers({
+          dragstart: () => {
+            this.dragging = true;
+            this.staleDrag = false;
+          },
+          dragend: () => {
+            this.dragging = false;
+          },
+          paste: (event) => {
+            // An image, for example. CodeMirror would replace the selection with nothing.
+            const data = event.clipboardData;
+            const ignore = !!data && !data.getData("text/plain") && !data.getData("text/uri-list");
+            if (ignore) event.preventDefault();
+            return ignore;
+          },
+          drop: (event) => {
+            // CodeMirror would delete the old place of the dragged text, and read files with a delay.
+            // Both could hit text that has arrived in the meantime.
+            const ignore = (this.dragging && this.staleDrag) || !!event.dataTransfer?.files.length;
+            if (ignore) event.preventDefault();
+            return ignore;
+          },
+        }),
+        EditorView.updateListener.of((update) => {
+          if (update.docChanged && !update.transactions.some((tr) => tr.annotation(fromFile))) this.onChange();
+        }),
+      ],
+    });
+  }
+}
