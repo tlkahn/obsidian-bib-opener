@@ -10,7 +10,7 @@ type Mode =
   | "quoted" // inside "..."
   | "comment"; // inside @comment{...}
 
-interface State {
+export interface State {
   mode: Mode;
   /** Lower case, without "@". */
   type: string;
@@ -22,7 +22,9 @@ interface State {
 
 const ENTRY = /^@\w+\s*[{(]/;
 
-function token(stream: StringStream, state: State): string | null {
+export const startState = (): State => ({ mode: "outside", type: "", close: "}", depth: 0 });
+
+export function token(stream: StringStream, state: State): string | null {
   // While someone types, the entry above is often not closed. Do not let it swallow the rest of the file.
   if (stream.sol() && state.mode !== "comment" && stream.match(ENTRY, false)) state.mode = "outside";
   if (stream.eatSpace()) return null;
@@ -142,7 +144,7 @@ function quoted(stream: StringStream, state: State): string {
 
 export const bibtexLanguage = StreamLanguage.define<State>({
   name: "bibtex",
-  startState: () => ({ mode: "outside", type: "", close: "}", depth: 0 }),
+  startState,
   copyState: (state) => ({ ...state }),
   token,
   languageData: {
