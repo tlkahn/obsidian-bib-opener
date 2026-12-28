@@ -18,6 +18,7 @@ describe("entryFoldRange", () => {
     ["a quoted value with a parenthesis", '@misc(k,\n f = "a) b"\n)\n', "@misc(k,...)\n"],
     ["past a brace in a % line", "@misc{k,\n % }\n year = 2024\n}\n", "@misc{k,...}\n"],
     ["an entry with the bracket on the next line", "@misc\n{k,\n year = 2024\n}\n", "@misc...}\n"],
+    ["an entry with a % line before the bracket", "@misc\n% x\n{k,\n}\n", "@misc...}\n"],
     ["a type with a hyphen", "@software-version{k,\n}\n", "@software-version{k,...}\n"],
     ["a comment in parentheses", "@comment(\n@misc{k,\n}\n)\nrest", "@comment(...)\nrest"],
     ["a comment block with entries", "@comment{\n@misc{k,\n}\n}\nrest", "@comment{...}\nrest"],

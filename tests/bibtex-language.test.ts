@@ -130,6 +130,15 @@ describe("comments", () => {
   });
 });
 
+describe("percent signs before the key", () => {
+  it.each(["@misc{% note\n  abc, year=1}", "@misc % note\n{abc, year=1}", "@misc\n% note {x,\n{abc, year=1}"])(
+    "start a comment in %j",
+    (text) => {
+      expect(without("comment", styled(text))).toEqual(["keyword:@misc", "labelName:abc", "propertyName:year", "number:1"]);
+    },
+  );
+});
+
 describe("percent signs outside entries", () => {
   it.each([
     "  % @article{old, title={Old}}\n@misc{active}",

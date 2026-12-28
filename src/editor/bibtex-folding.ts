@@ -17,7 +17,7 @@ export function entryFoldRange(doc: Text, lineStart: number): { from: number; to
       stream.start = stream.pos;
       const style = token(stream, state);
       // An open entry ends where the next one starts.
-      const startsNext = style === "keyword" || (style === "comment" && state.mode === "open");
+      const startsNext = style === "keyword" || (state.type === "comment" && state.mode === "open");
       if (startsNext && number > first.number) return opened ? range(first.to, lastText) : null;
       if (state.mode !== "outside") opened ||= state.mode !== "open";
       else if (style !== null) return opened && number > first.number ? range(first.to, line.from + stream.pos - 1) : null;
