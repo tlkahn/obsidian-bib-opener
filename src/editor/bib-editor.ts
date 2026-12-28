@@ -10,7 +10,7 @@ import { bibtexLanguage } from "./bibtex-language";
 import { lineBreaks, readLineBreaks, setLineBreaks, writeLineBreaks } from "./line-breaks";
 import { literalSearch } from "./literal-search";
 import { mapSelection, safeSelection } from "./safe-selection";
-import { followField, lineChanges } from "./text-change";
+import { fieldFinder, lineChanges } from "./text-change";
 import { obsidianTheme } from "./theme";
 
 /** Marks changes that come from the file and not from the user. */
@@ -22,20 +22,20 @@ const fromFile = Annotation.define<boolean>();
  */
 function selectionAfterUpdate({ doc, selection: { main } }: EditorState, changes: ChangeSet, text: string): EditorSelection {
   const before = doc.toString();
-  const head = followField(before, text, main.head);
-  const anchor = main.empty ? head : followField(before, text, main.anchor);
-  if (head !== null && anchor !== null) {
-    const isSame = text.slice(Math.min(anchor, head), Math.max(anchor, head)) === before.slice(main.from, main.to);
-    const isSameDirection = anchor <= head === main.anchor <= main.head;
-    return EditorSelection.single(isSame && isSameDirection ? anchor : head, head);
+  const find = fieldFinder(before, text);
+  if (!main.empty) {
+    const [from, to] = [find(main.from, "start"), find(main.to, "end")];
+    const isSame =
+      from?.isSameField && to?.isSameField && text.slice(from.position, to.position) === before.slice(main.from, main.to);
+    if (isSame) {
+      const isForward = main.anchor < main.head;
+      return isForward ? EditorSelection.single(from.position, to.position) : EditorSelection.single(to.position, from.position);
+    }
   }
-  // A selection with changes in it could grow over new entries.
-  let isChanged = false;
-  changes.iterChangedRanges((from, to) => (isChanged ||= from < main.to && to > main.from));
-  const range = isChanged ? EditorSelection.cursor(main.head) : main;
-  const mapped = mapSelection(EditorSelection.create([range]), changes);
-  // Where the field of the head is known, a guess from comparing the texts does not count.
-  return head === null || head === mapped.main.head ? mapped : EditorSelection.single(head);
+  // Typing would replace a selection, so if it is not certain, only a cursor stays.
+  const head = find(main.head);
+  if (head) return EditorSelection.single(head.position);
+  return mapSelection(EditorSelection.create([EditorSelection.cursor(main.head)]), changes);
 }
 
 /** The CodeMirror side of the view. It knows nothing about Obsidian. */

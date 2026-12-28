@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { followField, lineChanges, minimalChange } from "../src/editor/text-change";
+import { fieldFinder, lineChanges, minimalChange } from "../src/editor/text-change";
 
 describe("minimalChange", () => {
   it("returns null for equal texts", () => {
@@ -116,11 +116,11 @@ describe("lineChanges", () => {
   });
 });
 
-describe("followField", () => {
+describe("fieldFinder", () => {
   const follow = (before: string, after: string) => {
     const position = before.indexOf("|");
-    const found = followField(before.replace("|", ""), after, position);
-    return found === null ? null : `${after.slice(0, found)}|${after.slice(found)}`;
+    const found = fieldFinder(before.replace("|", ""), after)(position);
+    return found?.isSameField ? `${after.slice(0, found.position)}|${after.slice(found.position)}` : null;
   };
 
   it("finds the field again when entries change places", () => {
@@ -151,6 +151,43 @@ describe("followField", () => {
     expect(follow("@thèse{a,\n année=1|}\n@thèse{b}", "@thèse{b}\n@thèse{a,\n x=1,\n année=1}")).toBe("@thèse{b}\n@thèse{a,\n x=1,\n année=1|}");
   });
 
+  it("tells keys and fields that occur several times apart by their number", () => {
+    expect(follow("@book{a,x=1}\n@book{a,x=1|}", "@book{a,x=1}\n@book{c}\n@book{a,x=1}")).toBe("@book{a,x=1}\n@book{c}\n@book{a,x=1|}");
+    expect(follow("@book{a,x=1,x=1|}", "@book{a,x=1,y=1,x=1}")).toBe("@book{a,x=1,y=1,x=1|}");
+  });
+
+  it("does not take a part of a value for a field", () => {
+    for (const [open, close] of [["{", "}"], ['"', '"'], ["{{", "}}"]]) {
+      const entry = (title: string, note: string) => `@article{a,title=${open}${title}${close},note=${open}${note}${close}}`;
+      expect(follow(entry("A study of n=10|0", "100"), entry("A study of 100", "n=100"))).toBe(entry("A study of 10|0", "n=100"));
+    }
+    expect(follow('@misc(a,x="1) {"} y=2",z=3|)', '@misc(a,w=0,x="1) {"} y=2",z=3)')).toBe('@misc(a,w=0,x="1) {"} y=2",z=3|)');
+  });
+
+  it("stays in the value when quotes become braces", () => {
+    expect(follow('@book{a,n = "|{A} b"}', "@book{a,n = {{A} b}}")).toBe("@book{a,n = {|{A} b}}");
+    expect(follow('@book{a,n = "( |)",x=1}', "@book{a,n = {new},x=1}")).toMatch(/^@book\{a,n = \{(?:\|new|new\|)\},x=1\}$/);
+    expect(follow('@book{a,n = "{A} b|"}', "@book{a,\n n = {{A} b},\n x=1}")).toBe("@book{a,\n n = {{A} b|},\n x=1}");
+  });
+
+  it("stays in the value when all of it is new", () => {
+    const after = '@book{a,\n  year = ","\n}\n';
+    const found = fieldFinder('@book{a,year = "{\\"} title = 100 year=2024"}\n', after)(26);
+    const value = after.indexOf('","') + 1;
+    expect([value, value + 1]).toContain(found?.position);
+  });
+
+  it("stays in the entry if the field is gone", () => {
+    const [before, after] = ["@book{a,\n year={2024}\n}\n", "@book{a,\n date={2024}\n}\n@book{b,\n year={2024}\n}\n"];
+    const found = fieldFinder(before, after)(before.indexOf("2024"));
+    expect(found?.isSameField).toBe(false);
+    expect(found?.position).toBeLessThan(after.indexOf("@book{b"));
+  });
+
+  it("knows the text above the first entry", () => {
+    expect(follow("some| text\n@book{a}", "some text\n@book{z}\n@book{a}")).toBe("some| text\n@book{z}\n@book{a}");
+  });
+
   it("finds it when the field itself changed", () => {
     expect(follow("@book{a,\n title={Old| name}\n}", "@book{z}\n@book{a,\n title = {Old new name}\n}")).toBe(
       "@book{z}\n@book{a,\n title = {Old| new name}\n}",
@@ -158,10 +195,9 @@ describe("followField", () => {
   });
 
   it.each([
-    ["the key occurs twice", "@book{a,\n x=|1}\n@book{a,\n x=2}", "@book{a,\n x=1}\n@book{a,\n x=2}"],
+    ["the key occurs more often now", "@book{a,\n x=|1}", "@book{a,\n x=1}\n@book{a,\n x=2}"],
     ["the entry is gone", "@book{a,\n x=|1}", "@book{b,\n x=1}"],
     ["the field is gone", "@book{a,\n x=|1}", "@book{a,\n y=1}"],
-    ["there is no entry above", "some| text\n@book{a}", "some text\n@book{a}"],
   ])("gives up if %s", (_name, before, after) => {
     expect(follow(before, after)).toBeNull();
   });

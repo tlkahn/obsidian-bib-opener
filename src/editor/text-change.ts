@@ -82,52 +82,115 @@ interface Part {
   to: number;
 }
 
-/** Splits a text at the given places. Each part runs to the start of the next one. */
-function partsFrom(starts: { name: string; from: number }[], end: number): Part[] {
-  return starts.map(({ name, from }, i) => ({ name, from, to: starts[i + 1]?.from ?? end }));
+interface Entry extends Part {
+  /** The start of the entry has no name. The text behind its closing bracket is called "}". */
+  fields: Part[];
 }
 
-/** The entries of a text, named by type and key. */
-function entriesOf(text: string): Part[] {
-  const headers = text.matchAll(/^[^\S\n]*@[\p{L}\p{M}\p{N}_-]+\s*[{(]\s*[^\s,]+/gmu);
-  const starts = [...headers].map((match) => ({ name: match[0].replace(/\s/g, "").toLowerCase(), from: match.index }));
-  return partsFrom(starts, text.length);
+/** The start of an entry with its key, a word that can be the name of a field, or a character that opens or closes. */
+const TOKEN = /(@[\p{L}\p{M}\p{N}_-]+\s*(?:\{\s*(?!")[^\s,{}=]*|\(\s*(?!")[^\s,{}=)]*|[{(]))|[\p{L}\p{M}\p{N}_-]+\s*(=)?|[{}()"]/gu;
+
+/** The entries of a text, named by type and key, with their fields. The text above them is an entry without a name. */
+function readEntries(text: string): Entry[] {
+  const entries: Entry[] = [];
+  const endLast = (parts: Part[], to: number) => {
+    const last = parts[parts.length - 1];
+    if (last) last.to = to;
+  };
+  let fields: Part[] = [];
+  const startEntry = (name: string, from: number) => {
+    endLast(entries, from);
+    endLast(fields, from);
+    fields = [{ name: "", from, to: text.length }];
+    entries.push({ name, from, to: text.length, fields });
+  };
+  const startField = (name: string, from: number, endOfLast = from) => {
+    endLast(fields, endOfLast);
+    fields.push({ name, from, to: text.length });
+  };
+
+  startEntry("", 0);
+  let close = ""; // The bracket that closes the current entry
+  let depth = 0;
+  let isQuoted = false;
+  const tokens = new RegExp(TOKEN);
+  for (let match = tokens.exec(text); match; match = tokens.exec(text)) {
+    const [found, header, equals] = match;
+    const { index } = match;
+    if (header) {
+      const lineStart = startOfLine(text, index);
+      if (close && lineStart === null) {
+        tokens.lastIndex = index + 1; // A part of a value. Its bracket still counts.
+        continue;
+      }
+      startEntry(header.replace(/\s/g, "").toLowerCase(), lineStart ?? index);
+      close = header.includes("{") ? "}" : ")";
+      [depth, isQuoted] = [0, false];
+    } else if (!close) continue;
+    else if (found === "{") depth++;
+    else if (found === "}" && depth > 0) depth--;
+    else if (depth > 0) continue;
+    else if (found === '"') isQuoted = !isQuoted;
+    else if (isQuoted) continue;
+    else if (equals) startField(found.replace(/\s*=$/, "").toLowerCase(), index);
+    else if (found === close) {
+      startField("}", index + 1, index);
+      close = "";
+    }
+  }
+  return entries;
 }
 
-/** The parts of an entry: its start up to the first field, the fields, and the text behind the closing bracket. */
-function fieldsOf(entry: string): Part[] {
-  const words = [...entry.matchAll(/([\p{L}\p{M}\p{N}_-]+)\s*(=)?/gu)].filter((match) => match[2]);
-  const starts = words.map((match) => ({ name: match[1]!.toLowerCase(), from: match.index }));
-  const bracket = Math.max(entry.lastIndexOf("}"), entry.lastIndexOf(")"));
-  const end = bracket < 0 ? entry.length : bracket;
-  const parts = partsFrom([{ name: "", from: 0 }, ...starts.filter(({ from }) => from < end)], end);
-  return bracket < 0 ? parts : [...parts, { name: "}", from: bracket + 1, to: entry.length }];
+/** The start of the line if there are only spaces before the position, or else null. */
+function startOfLine(text: string, position: number): number | null {
+  let start = position;
+  while (text[start - 1] === " " || text[start - 1] === "\t") start--;
+  return start === 0 || text[start - 1] === "\n" ? start : null;
 }
 
-/** The part with the same name in both lists, if there is only one of them in each. */
-function samePart(a: Part[], b: Part[], position: number): [Part, Part] | null {
-  const part = a.find(({ from, to }) => from <= position && position < to) ?? a.find(({ to }) => to === position);
-  if (!part) return null;
-  const [sameA, sameB] = [a, b].map((parts) => parts.filter(({ name }) => name === part.name));
-  return sameA!.length === 1 && sameB!.length === 1 ? [part, sameB![0]!] : null;
+/** The value of a field, without its braces or quotes. Null if it has none. */
+function valueOf(text: string, field: Part): Part | null {
+  const match = /^([^={"]*=\s*[{"])([^]*)[}"][^}"]*$/.exec(text.slice(field.from, field.to));
+  if (!match) return null;
+  const from = field.from + match[1]!.length;
+  return { name: "", from, to: from + match[2]!.length };
+}
+
+/** The part with the same name and number, if there are as many of that name as before. */
+function samePart<T extends Part>(a: T[], b: T[], part: T): T | null {
+  const [sameA, sameB] = [a, b].map((parts) => parts.filter(({ name }) => name === part.name)) as [T[], T[]];
+  return sameA.length === sameB.length ? (sameB[sameA.indexOf(part)] ?? null) : null;
+}
+
+/** The part with a position. Between two parts, the end of a selection belongs to the first one. */
+function partAt<T extends Part>(parts: T[], position: number, isEnd: boolean): T | undefined {
+  const isIn = ({ from, to }: T) => (isEnd ? from < position && position <= to : from <= position && position < to);
+  return parts.find(isIn) ?? parts.find(({ from, to }) => from <= position && position <= to);
 }
 
 /**
- * Finds a position again by the key of its entry and the name of its field, wherever they are now and
- * however they are laid out.
- * @returns null if key or name are missing or not unique
+ * Finds positions again by the key of their entry and the name of their field, wherever they are now and
+ * however they are laid out. If only the field is missing, the position is a guess, but in the same entry.
+ * The result is null if the entry is missing. Text added at the position goes behind it, except for the
+ * start of a selection.
  */
-export function followField(before: string, after: string, position: number): number | null {
-  const entries = samePart(entriesOf(before), entriesOf(after), position);
-  if (!entries) return null;
-  const [entryA, entryB] = entries;
-  const [textA, textB] = [before.slice(entryA.from, entryA.to), after.slice(entryB.from, entryB.to)];
-  const fields = samePart(fieldsOf(textA), fieldsOf(textB), position - entryA.from);
-  if (!fields) return null;
-  const [fieldA, fieldB] = fields;
-  const changes = wordChanges(textA.slice(fieldA.from, fieldA.to), textB.slice(fieldB.from, fieldB.to));
-  const inField = ChangeSet.of(changes, fieldA.to - fieldA.from).mapPos(position - entryA.from - fieldA.from, -1);
-  return entryB.from + fieldB.from + inField;
+export function fieldFinder(before: string, after: string) {
+  const [entriesA, entriesB] = [readEntries(before), readEntries(after)];
+  return (position: number, side?: "start" | "end"): { position: number; isSameField: boolean } | null => {
+    const entryA = partAt(entriesA, position, side === "end");
+    const entryB = entryA && samePart(entriesA, entriesB, entryA);
+    if (!entryB) return null;
+    const fieldA = partAt(entryA.fields, position, side === "end");
+    const fieldB = fieldA && samePart(entryA.fields, entryB.fields, fieldA);
+    let [a, b]: [Part, Part] = fieldA && fieldB ? [fieldA, fieldB] : [entryA, entryB];
+    // From value to value, so that new quotes, braces or spaces around them make no difference.
+    const [valueA, valueB] = [valueOf(before, a), valueOf(after, b)];
+    if (fieldB && valueA && valueB && valueA.from <= position && position <= valueA.to) [a, b] = [valueA, valueB];
+    const compare = fieldB ? wordChanges : lineChanges;
+    const changes = ChangeSet.of(compare(before.slice(a.from, a.to), after.slice(b.from, b.to)), a.to - a.from);
+    const inPart = changes.mapPos(position - a.from, side === "start" ? 1 : -1);
+    return { position: b.from + inPart, isSameField: !!fieldB };
+  };
 }
 
 /** The entry key or field name that a line starts with. Other lines stand for themselves. */

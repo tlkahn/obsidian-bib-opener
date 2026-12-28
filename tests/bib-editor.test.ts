@@ -535,6 +535,32 @@ describe("selection", () => {
     expect({ empty, inField: head >= 16 && head <= 20 }).toEqual({ empty: true, inField: true });
   });
 
+  it("does not follow a renamed field or a renamed entry to another entry", () => {
+    const other = "@book{b,\n title={B},\n year={2024}\n}\n";
+    const renamed = ["@book{a,\n title={A},\n date={2024}\n}\n", "@book{c,\n title={A},\n year={2024}\n}\n"];
+    for (const entry of renamed) {
+      editor.load("@book{a,\n title={A},\n year={2024}\n}\n");
+      editor.view.dispatch({ selection: { anchor: 28, head: 32 } });
+      editor.update(entry + other);
+      const { empty, head } = editor.view.state.selection.main;
+      expect({ empty, inEntry: head < entry.length }).toEqual({ empty: true, inEntry: true });
+    }
+  });
+
+  it.each([
+    ["before", "@book{a,title={The Old}}", 19],
+    ["behind", "@book{a,title={Old One}}", 15],
+    ["on both sides of", "@book{a,title={The Old One}}", 19],
+  ])("keeps a selection when text is added %s it", (_place, synced, from) => {
+    for (const [anchor, head] of [[0, 3], [3, 0]] as const) {
+      editor.load("@book{a,title={Old}}");
+      editor.view.dispatch({ selection: { anchor: 15 + anchor, head: 15 + head } });
+      editor.update(synced);
+      const { main } = editor.view.state.selection;
+      expect([main.anchor, main.head]).toEqual([from + anchor, from + head]);
+    }
+  });
+
   it("stays below the last entry when the entry gets a field", () => {
     editor.load("@book{a,title={Old}}\n");
     editor.view.dispatch({ selection: { anchor: 21 } });
