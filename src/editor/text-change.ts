@@ -203,6 +203,23 @@ function valueOf(text: string, { start, to, value, isJoined }: Field): Range | n
   return { from, to: from + bare[2]!.length };
 }
 
+/**
+ * The name, the value or the rest of a field, with the same part of the other field. They are compared
+ * separately, so that new quotes, braces or spaces make no difference, and a name is not found in a value.
+ */
+function sameZone(before: string, a: Field, after: string, b: Field, position: number): [Range, Range] {
+  const [valueA, valueB] = [valueOf(before, a), valueOf(after, b)];
+  const isSingle = valueA !== null && valueB !== null;
+  const cutsOf = ({ start }: Field, value: Range | null) =>
+    isSingle && value ? [value.from, value.to] : start === undefined ? [] : [start];
+  const [cutsA, cutsB] = [cutsOf(a, valueA), cutsOf(b, valueB)];
+  if (cutsA.length !== cutsB.length) return [a, b];
+  // Both ends of the value belong to it.
+  const zone = cutsA.filter((cut, i) => (i === 0 ? cut <= position : cut < position)).length;
+  const zoneOf = ({ from, to }: Field, cuts: number[]) => ({ from: cuts[zone - 1] ?? from, to: cuts[zone] ?? to });
+  return [zoneOf(a, cutsA), zoneOf(b, cutsB)];
+}
+
 /** The start of the line if there are only spaces before the position, or else null. */
 function startOfLine(text: string, position: number): number | null {
   let start = position;
@@ -252,7 +269,7 @@ interface Found {
   isSameField: boolean;
   /** The old and the new text that the position was found in. */
   texts: [string, string];
-  /** The whole old and new value, or field. */
+  /** The whole old and new value, name or other zone of the field. */
   whole: [Range, Range];
 }
 
@@ -289,10 +306,7 @@ function positionFinder(before: string, after: string) {
     const fieldB = fieldA && samePart(entryA.fields, entryB.fields, fieldA);
     let [a, b]: [Range, Range] = fieldA?.name === "}" ? [entryA, entryB] : [withoutRest(entryA), withoutRest(entryB)];
     if (fieldA && fieldB) {
-      // From value to value, so that new quotes, braces or spaces around them make no difference.
-      const [valueA, valueB] = [valueOf(before, fieldA), valueOf(after, fieldB)];
-      const isInValue = valueA && valueB && valueA.from <= position && position <= valueA.to;
-      [a, b] = isInValue ? [valueA, valueB] : [fieldA, fieldB];
+      [a, b] = sameZone(before, fieldA, after, fieldB, position);
     }
     const whole: [Range, Range] = [a, b];
     if (fieldB) {

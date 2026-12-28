@@ -285,6 +285,22 @@ describe("selection", () => {
     expect([from, to]).toEqual([9, 21]);
   });
 
+  it.each([
+    ["@article{a,doi={10.1234/test}}", "doi", "@article{a,DOI={https://doi.org/10.1234/test}}", 11, 14],
+    ["@article{a,url=x # {y}}", "url", "@article{a,URL=x # {url y}}", 11, 14],
+    ["@article{a,note={A}, % A b\n x=1}", "b", "@article{a,NOTE={b}, % A c\n x=1}", 20, 28],
+    ["@book{a,title={A}}\n@book{b,title={B}}", "@book{a,title={A}}\n", "@book{b,title={B}}\n@book{a,title={A}}", 19, 37],
+  ])("does not move from name to value or to another entry: %j %j", (before, selected, after, from, to) => {
+    editor.load(before);
+    const anchor = before.indexOf(selected);
+    editor.view.dispatch({ selection: { anchor, head: anchor + selected.length } });
+    editor.update(after);
+    const { main } = editor.view.state.selection;
+    expect(main.empty).toBe(true);
+    expect(main.head).toBeGreaterThanOrEqual(from);
+    expect(main.head).toBeLessThanOrEqual(to);
+  });
+
   it("stays below the last entry when the entry gets a field", () => {
     editor.load("@book{a,title={Old}}\n");
     editor.view.dispatch({ selection: { anchor: 21 } });
