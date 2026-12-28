@@ -11,7 +11,7 @@ interface Block {
 interface CommentBlocks {
   /** In order, without overlap. */
   inside: Block[];
-  /** Numbers of the lines with the "@comment" of a block. */
+  /** Numbers of the lines that start with the "@comment" of a block. */
   starts: Set<number>;
 }
 
@@ -38,7 +38,7 @@ export function isInCommentBlock(doc: Text, lineNumber: number): boolean {
   return low < inside.length && inside[low]!.first <= lineNumber;
 }
 
-/** Whether a line has an "@comment" that really starts a block, and is not a part of a value, for example. */
+/** Whether a line starts with an "@comment" that really starts a block, and is not a part of a value, for example. */
 export function startsCommentBlock(doc: Text, lineNumber: number): boolean {
   return commentBlocks(doc).starts.has(lineNumber);
 }
@@ -67,7 +67,8 @@ function findBlocks(doc: Text): CommentBlocks {
       while (!stream.eol()) {
         stream.start = stream.pos;
         token(stream, state);
-        if (state.type === "comment" && startsEntry(stream, state)) starts.add(number);
+        const startsLine = stream.string.slice(0, stream.start).trim() === "";
+        if (startsLine && state.type === "comment" && startsEntry(stream, state)) starts.add(number);
       }
     }
     next = number;

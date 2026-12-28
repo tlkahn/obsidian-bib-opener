@@ -59,6 +59,8 @@ describe("entryFoldRange", () => {
   it("folds @comment only where a block really starts", () => {
     const inValue = "@misc{a,\n note={Example:\n@comment(\n}}\n@misc{active,year=2024}\n@misc{c, note={1) Read}}\n";
     expect(folded(inValue, 3)).toBeNull();
+    const realOneBehind = "@misc{a, note={Example:\n@comment(}} @comment{hi}\n@misc{active, year=2024}\n% )\n";
+    expect(folded(realOneBehind, 2)).toBeNull();
     expect(folded("@comment(\nx\n)\n@misc{b}\n", 1)).toBe("@comment(...)\n@misc{b}\n");
     expect(folded("@comment\n{a note}\n@misc{b,year=2023}", 1)).toBe("@comment...}\n@misc{b,year=2023}");
   });

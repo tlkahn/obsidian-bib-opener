@@ -130,6 +130,13 @@ describe("comments", () => {
   });
 });
 
+it("knows an entry behind another one, with the bracket on the next line", () => {
+  for (const between of [" ", " and ", ""]) {
+    const seen = styled(`@misc{a}${between}@book\n{b}`).filter((part) => /^(?:keyword|labelName)/.test(part));
+    expect(seen).toEqual(["keyword:@misc", "labelName:a", "keyword:@book", "labelName:b"]);
+  }
+});
+
 it("knows entry types with accents", () => {
   const seen = styled("@misc{open,\n@th\u00e8se{k,\n year=2024\n}\n@the\u0300se{l}");
   expect(seen.filter((part) => /^(?:keyword|labelName)/.test(part))).toEqual([

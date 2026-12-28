@@ -317,6 +317,21 @@ describe("brackets and folding", () => {
       expect(editor.getText()).toBe("\n");
     });
 
+    it("opens a fold whose first line has become part of a value", () => {
+      const before = '%misc(a, note="Example:\n@comment((\n")\n@misc{active, year=2024}\n% )\n';
+      for (const change of [
+        () => editor.view.dispatch({ changes: { from: 0, to: 1, insert: "@" } }),
+        () => editor.update(`@${before.slice(1)}`),
+      ]) {
+        editor.load(before);
+        editor.view.dispatch({ selection: { anchor: 24 } });
+        foldCode(editor.view);
+        expect(folds()).toBe(1);
+        change();
+        expect(folds()).toBe(0);
+      }
+    });
+
     it("opens a fold whose first line has become part of a comment", () => {
       const before = "%comment{\n@comment(\n}\n@misc{active, year=2024}\n% )\n";
       for (const change of [

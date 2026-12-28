@@ -4,6 +4,7 @@ import {
   EditorState,
   Prec,
   type Extension,
+  type Line,
   type SelectionRange,
   type StateEffect,
   type Text,
@@ -12,15 +13,16 @@ import { Decoration, EditorView, keymap, type DecorationSet } from "@codemirror/
 import { NEXT_ENTRY, startsEntry, startState, token } from "./bibtex-language";
 import { isInCommentBlock, startsCommentBlock } from "./comment-blocks";
 
+/** Whether an entry or comment block starts at this line. Lines in a value or a comment can look the same. */
+function canStartFold(doc: Text, { number, text }: Line): boolean {
+  if (/^\s*@comment(?![\p{L}\p{M}\p{N}_-])/iu.test(text)) return startsCommentBlock(doc, number);
+  return NEXT_ENTRY.test(text) && !isInCommentBlock(doc, number);
+}
+
 /** The part of an entry that folding hides: from the end of its first line to its closing bracket. */
 export function entryFoldRange(doc: Text, lineStart: number): { from: number; to: number } | null {
   const first = doc.lineAt(lineStart);
-  // Other lines with "@" can be part of a value. Only the text before them would tell.
-  const isComment = /^\s*@comment(?![\p{L}\p{M}\p{N}_-])/iu.test(first.text);
-  const startsHere = isComment
-    ? startsCommentBlock(doc, first.number)
-    : NEXT_ENTRY.test(first.text) && !isInCommentBlock(doc, first.number);
-  if (!startsHere) return null;
+  if (!canStartFold(doc, first)) return null;
 
   const state = startState();
   let opened = false;
@@ -67,8 +69,8 @@ const openWrongFolds = EditorState.transactionExtender.of((transaction) => {
       const line = newDoc.lineAt(from);
       while (next < changed.length && changed[next]!.to < line.from) next++;
       const isTouched = next < changed.length && changed[next]!.from <= to;
-      // A change far above can put the first line into a comment block.
-      if (!isTouched && !isInCommentBlock(newDoc, line.number)) return;
+      // A change far above can put the first line into a comment block or a value.
+      if (!isTouched && canStartFold(newDoc, line)) return;
       const current = entryFoldRange(newDoc, line.from);
       if (current?.from !== from || current.to !== to) wrong.push({ from, to });
     });
