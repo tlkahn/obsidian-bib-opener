@@ -140,6 +140,13 @@ describe("followField", () => {
     expect(follow("@book{a|b,\n x=1}", "@book{ab, x=1, y=2}")).toBe("@book{a|b, x=1, y=2}");
   });
 
+  it("stays behind the closing bracket", () => {
+    const wide = "@book{a,\n x={1},\n y=2\n}\n";
+    expect(follow("@book{a,x={1}}\n|", wide)).toBe(`${wide}|`);
+    expect(follow("@book{a,x={1}}|\n", wide)).toBe("@book{a,\n x={1},\n y=2\n}|\n");
+    expect(follow("@book{a,x=1|}\n", "@book{a,x=1,y=2}\n")).toBe("@book{a,x=1|,y=2}\n");
+  });
+
   it("knows entry types and names with accents", () => {
     expect(follow("@thèse{a,\n année=1|}\n@thèse{b}", "@thèse{b}\n@thèse{a,\n x=1,\n année=1}")).toBe("@thèse{b}\n@thèse{a,\n x=1,\n année=1|}");
   });
