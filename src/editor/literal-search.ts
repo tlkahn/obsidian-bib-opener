@@ -1,5 +1,15 @@
 import { search, SearchQuery, setSearchQuery } from "@codemirror/search";
 import { EditorState, type Extension } from "@codemirror/state";
+import { ViewPlugin } from "@codemirror/view";
+
+/** The panel reads its fields when a key goes up. Without this, Enter would replace with an old text after a paste. */
+const readFieldsAtOnce = ViewPlugin.define(({ dom }) => {
+  const read = ({ target }: Event) => {
+    if (target instanceof Element && target.matches(".cm-search .cm-textfield")) target.dispatchEvent(new Event("change"));
+  };
+  dom.addEventListener("input", read);
+  return { destroy: () => dom.removeEventListener("input", read) };
+});
 
 /**
  * Search panel that takes backslashes literally, unless "regexp" is on. By default "\textit" would be read
@@ -7,6 +17,7 @@ import { EditorState, type Extension } from "@codemirror/state";
  */
 export const literalSearch: Extension = [
   search({ top: true, literal: true }),
+  readFieldsAtOnce,
   EditorState.transactionFilter.of((transaction) => {
     const needsFix = (query: SearchQuery) => !query.regexp && (!query.literal || query.search.includes("\n"));
     if (!transaction.effects.some((effect) => effect.is(setSearchQuery) && needsFix(effect.value))) return transaction;
