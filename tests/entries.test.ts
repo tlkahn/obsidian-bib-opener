@@ -72,6 +72,10 @@ describe("readEntries", () => {
     ]);
   });
 
+  it("reads the key after a percent comment", () => {
+    expect(keys("@misc{% important\n  abc, title={Yes}}\n@misc % important\n{def, title={Yes}}")).toEqual(["abc", "def"]);
+  });
+
   it("skips disabled entries and mentions", () => {
     expect(keys("% @book{hidden, title={x}}\n@book{real, abstract={see\n@smith (2020) for more}}")).toEqual(["real"]);
   });

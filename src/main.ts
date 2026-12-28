@@ -8,7 +8,7 @@ export default class BibOpenerPlugin extends Plugin {
     this.registerView(BIB_VIEW_TYPE, (leaf) => new BibView(leaf));
     this.addBibCommand("go-to-entry", "Go to entry", (view) => {
       new EntryModal(this.app, view.getEntries(), (entry) => {
-        view.goToEntry(entry);
+        if (!view.goToEntry(entry)) new Notice("This entry is not in the file any more.");
         view.focus();
       }).open();
     });

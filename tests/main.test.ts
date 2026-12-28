@@ -94,9 +94,14 @@ describe("commands", () => {
       expect(choose(2, changed)).toMatchObject({ key: "b", firstLine: 3 });
     });
 
+    it("does not go to another one with the same key", () => {
+      expect(choose(2, "@misc{x,}\n@misc{a,}\n@misc{b,}")).toMatchObject({ key: "x" });
+      expect(notices).toEqual(["This entry is not in the file any more."]);
+    });
+
     it("explains that the entry is gone", () => {
       expect(choose(0, "@misc{x,}\n@misc{b,}")).toMatchObject({ key: "x" });
-      expect(notices).toEqual(['There is no entry "a" in this file.']);
+      expect(notices).toEqual(["This entry is not in the file any more."]);
     });
   });
 
