@@ -2,7 +2,7 @@ import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { bracketMatching, foldGutter, foldKeymap } from "@codemirror/language";
 import { highlightSelectionMatches, openSearchPanel, searchKeymap } from "@codemirror/search";
-import { Annotation, Compartment, EditorSelection, EditorState } from "@codemirror/state";
+import { Annotation, Compartment, EditorSelection, EditorState, type Extension } from "@codemirror/state";
 import { drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
 import { bibtexColors } from "./bibtex-colors";
 import { bibtexFolding } from "./bibtex-folding";
@@ -16,10 +16,21 @@ import { obsidianTheme } from "./theme";
 /** Marks changes that come from the file and not from the user. */
 const fromFile = Annotation.define<boolean>();
 
+export interface EditorOptions {
+  lineWrapping: boolean;
+  lineNumbers: boolean;
+}
+
+const optionExtensions = (options: EditorOptions): Extension => [
+  options.lineNumbers ? lineNumbers() : [],
+  options.lineWrapping ? EditorView.lineWrapping : [],
+];
+
 /** The CodeMirror side of the view. It knows nothing about Obsidian. */
 export class BibEditor {
   readonly view: EditorView;
   private readonly history = new Compartment();
+  private readonly optionSlot = new Compartment();
   /** The text has been replaced since the user started to drag a part of it. */
   private staleDrag = false;
   private dragging = false;
@@ -28,8 +39,15 @@ export class BibEditor {
   constructor(
     parent: HTMLElement,
     private readonly onChange: () => void,
+    private options: EditorOptions = { lineWrapping: true, lineNumbers: true },
   ) {
     this.view = new EditorView({ parent, state: this.createState("") });
+  }
+
+  /** Applies to the open file and to all files that are loaded later. */
+  configure(options: EditorOptions): void {
+    this.options = options;
+    this.view.dispatch({ effects: this.optionSlot.reconfigure(optionExtensions(options)) });
   }
 
   /** Show another file. Cursor and undo history start fresh. */
@@ -107,7 +125,7 @@ export class BibEditor {
         bibtexLanguage,
         bibtexColors,
         bibtexFolding,
-        lineNumbers(),
+        this.optionSlot.of(optionExtensions(this.options)),
         foldGutter(),
         bracketMatching({ brackets: "{}" }), // Parentheses in values are often unpaired: 1) 2)
         closeBrackets(),
@@ -117,7 +135,6 @@ export class BibEditor {
         highlightSelectionMatches(),
         literalSearch,
         safeSelection,
-        EditorView.lineWrapping,
         keymap.of([...closeBracketsKeymap, ...foldKeymap, ...searchKeymap, ...historyKeymap, ...defaultKeymap, indentWithTab]),
         EditorView.domEventHandlers({
           dragstart: () => {

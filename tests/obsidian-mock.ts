@@ -61,4 +61,56 @@ export class Plugin {
   }
   registerView(_type: string, _create: (leaf: unknown) => unknown) {}
   registerExtensions(_extensions: string[], _type: string) {}
+  readonly settingTabs: PluginSettingTab[] = [];
+  addSettingTab(tab: PluginSettingTab) {
+    this.settingTabs.push(tab);
+  }
+  data: unknown = null;
+  async loadData(): Promise<unknown> {
+    return this.data;
+  }
+  async saveData(data: unknown) {
+    this.data = structuredClone(data);
+  }
+}
+
+export class PluginSettingTab {
+  containerEl = Object.assign(document.createElement("div"), { empty() {} });
+  constructor(
+    readonly app: unknown,
+    readonly plugin: unknown,
+  ) {}
+  display() {}
+}
+
+export class Toggle {
+  value = false;
+  change: (value: boolean) => unknown = () => {};
+  setValue(value: boolean) {
+    this.value = value;
+    return this;
+  }
+  onChange(change: (value: boolean) => unknown) {
+    this.change = change;
+    return this;
+  }
+}
+
+export class Setting {
+  static toggles = new Map<string, Toggle>();
+  private name = "";
+  constructor(_container: HTMLElement) {}
+  setName(name: string) {
+    this.name = name;
+    return this;
+  }
+  setDesc(_text: string) {
+    return this;
+  }
+  addToggle(build: (toggle: Toggle) => unknown) {
+    const toggle = new Toggle();
+    Setting.toggles.set(this.name, toggle);
+    build(toggle);
+    return this;
+  }
 }

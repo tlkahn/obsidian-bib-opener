@@ -1,6 +1,6 @@
 import { Notice, Scope, TextFileView, type WorkspaceLeaf } from "obsidian";
 import { readEntries, type BibEntry } from "./bib/entries";
-import { BibEditor } from "./editor/bib-editor";
+import { BibEditor, type EditorOptions } from "./editor/bib-editor";
 
 export const BIB_VIEW_TYPE = "bib-opener";
 
@@ -11,10 +11,10 @@ export const BIB_VIEW_TYPE = "bib-opener";
 export class BibView extends TextFileView {
   private readonly editor: BibEditor;
 
-  constructor(leaf: WorkspaceLeaf) {
+  constructor(leaf: WorkspaceLeaf, options?: EditorOptions) {
     super(leaf);
     this.contentEl.addClass("bib-opener-view");
-    this.editor = new BibEditor(this.contentEl, () => this.requestSave());
+    this.editor = new BibEditor(this.contentEl, () => this.requestSave(), options);
     // Obsidian swallows Mod+F for its own search command, even in views where that does nothing.
     this.scope = new Scope(this.app.scope);
     this.scope.register(["Mod"], "f", () => {
@@ -46,6 +46,10 @@ export class BibView extends TextFileView {
 
   clear(): void {
     this.editor.load("");
+  }
+
+  configure(options: EditorOptions): void {
+    this.editor.configure(options);
   }
 
   getEntries(): BibEntry[] {

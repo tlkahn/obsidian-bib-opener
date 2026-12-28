@@ -268,6 +268,39 @@ async function mainCases() {
       assert.equal(copied, "[@knuth:84]");
     });
 
+    await check("the settings window changes an open file at once, and the choice is saved", async () => {
+      await open("refs.bib", { focus: true });
+      const seen = await o.run(async () => {
+        const look = () => ({
+          numbers: cm().dom.querySelector(".cm-lineNumbers") !== null,
+          wrapping: cm().contentDOM.classList.contains("cm-lineWrapping"),
+        });
+        const switchBoth = async () => {
+          app.setting.open(); // Opening a file closes the window
+          app.setting.openTabById("bib-opener");
+          await sleep(300);
+          const toggles = app.setting.activeTab.containerEl.querySelectorAll(".checkbox-container");
+          for (const toggle of toggles) toggle.click();
+          await sleep(300);
+          app.setting.close();
+          return toggles.length;
+        };
+        const before = look();
+        const count = await switchBoth();
+        const after = look();
+        await app.plugins.disablePlugin("bib-opener");
+        await app.plugins.enablePlugin("bib-opener");
+        await app.workspace.getLeaf(false).openFile(file("refs.bib"), { active: true });
+        await sleep(300);
+        const reloaded = look();
+        await switchBoth();
+        return { count, before, after, reloaded, restored: look() };
+      });
+      const on = { numbers: true, wrapping: true };
+      const off = { numbers: false, wrapping: false };
+      assert.deepEqual(seen, { count: 2, before: on, after: off, reloaded: off, restored: on });
+    });
+
     await check("the commands are not offered in a note", async () => {
       const offered = await o.run(async () => {
         await app.workspace.getLeaf(false).openFile(file("note.md"), { active: true });

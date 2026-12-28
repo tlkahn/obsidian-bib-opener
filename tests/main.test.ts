@@ -18,7 +18,7 @@ describe("BibOpenerPlugin", () => {
   it("registers the view for .bib files", () => {
     const registerView = vi.spyOn(plugin, "registerView");
     const registerExtensions = vi.spyOn(plugin, "registerExtensions");
-    plugin.onload();
+    void plugin.onload();
     expect(registerView).toHaveBeenCalledWith(BIB_VIEW_TYPE, expect.any(Function));
     expect(registerExtensions).toHaveBeenCalledWith(["bib"], BIB_VIEW_TYPE);
     expect(notices).toEqual([]);
@@ -41,7 +41,7 @@ describe("commands", () => {
   beforeEach(() => {
     writeText.mockReset().mockResolvedValue();
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
-    plugin.onload();
+    void plugin.onload();
   });
 
   function openBib(text: string, line = 0) {
