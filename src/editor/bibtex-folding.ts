@@ -1,37 +1,33 @@
-import { foldService } from "@codemirror/language";
+import { foldService, StringStream } from "@codemirror/language";
 import type { Text } from "@codemirror/state";
-
-const ENTRY = /^\s*@(\w+)\s*([{(])/;
+import { startState, token } from "./bibtex-language";
 
 /** The part of an entry that folding hides: from the end of its first line to its closing bracket. */
 export function entryFoldRange(doc: Text, lineStart: number): { from: number; to: number } | null {
   const first = doc.lineAt(lineStart);
-  const match = ENTRY.exec(first.text);
-  if (!match) return null;
-  const isComment = match[1]?.toLowerCase() === "comment";
-  if (isComment && match[2] !== "{") return null;
-  const parenthesis = match[2] === "(";
+  if (!/^\s*@/.test(first.text)) return null;
 
-  let depth = parenthesis ? 0 : 1;
-  let quoted = false;
+  const state = startState();
+  let opened = false;
   let lastText = first.to;
-  let position = match[0].length;
   for (let number = first.number; number <= doc.lines; number++) {
-    const { text, from, to } = doc.line(number);
-    // An open entry ends where the next one starts, as in the highlighter.
-    if (number > first.number && !isComment && /^@\w+\s*[{(]/.test(text)) break;
-    for (let i = position; i < text.length; i++) {
-      const char = text[i];
-      if (char === "{") depth++;
-      else if (char === "}") depth--;
-      else if (char === '"' && depth === 0) quoted = !quoted;
-      const closed = parenthesis ? char === ")" && depth === 0 && !quoted : depth === 0;
-      if (closed) return number === first.number ? null : { from: first.to, to: from + i };
+    const line = doc.line(number);
+    const stream = new StringStream(line.text, 4, 2);
+    while (!stream.eol()) {
+      stream.start = stream.pos;
+      const style = token(stream, state);
+      // An open entry ends where the next one starts.
+      if (style === "keyword" && number > first.number) return opened ? range(first.to, lastText) : null;
+      if (state.mode !== "outside") opened ||= state.mode !== "open";
+      else if (style !== null) return opened && number > first.number ? range(first.to, line.from + stream.pos - 1) : null;
     }
-    position = 0;
-    if (text.trim()) lastText = to;
+    if (line.text.trim()) lastText = line.to;
   }
-  return lastText > first.to ? { from: first.to, to: lastText } : null;
+  return opened ? range(first.to, lastText) : null;
+}
+
+function range(from: number, to: number): { from: number; to: number } | null {
+  return to > from ? { from, to } : null;
 }
 
 export const bibtexFolding = foldService.of((state, lineStart) => entryFoldRange(state.doc, lineStart));

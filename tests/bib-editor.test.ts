@@ -139,6 +139,30 @@ describe("brackets and folding", () => {
     foldCode(editor.view);
     expect(foldedRanges(editor.view.state).size).toBe(1);
   });
+
+  it("opens a fold that an external change touches, so that it cannot hide a new entry", () => {
+    editor.load("@misc{a,\n year=2023\n}\n");
+    foldCode(editor.view);
+    editor.update("@misc{a,\n year=2024\n}\n@misc{b,\n year=2025\n}\n");
+    expect(foldedRanges(editor.view.state).size).toBe(0);
+  });
+
+  it("keeps a fold that an external change does not touch", () => {
+    editor.load("@misc{a,\n year=2023\n}\n");
+    foldCode(editor.view);
+    editor.update("% new\n@misc{a,\n year=2023\n}\n@misc{b,\n}\n");
+    const folds: string[] = [];
+    foldedRanges(editor.view.state).between(0, 1e9, (from, to) => void folds.push(editor.view.state.sliceDoc(from, to)));
+    expect(folds).toEqual(["\n year=2023\n"]);
+  });
+
+  it("does not take a parenthesis in a value for a wrong bracket", () => {
+    editor.load("@misc{k, note = {1) Read}}");
+    editor.focus();
+    editor.view.dispatch({ selection: { anchor: 17 } });
+    expect(editor.view.dom.querySelectorAll(".cm-nonmatchingBracket")).toHaveLength(0);
+    expect(editor.view.dom.querySelectorAll(".cm-matchingBracket")).toHaveLength(2);
+  });
 });
 
 describe("external changes", () => {

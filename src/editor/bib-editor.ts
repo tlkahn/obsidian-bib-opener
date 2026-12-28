@@ -1,8 +1,8 @@
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
-import { bracketMatching, foldGutter, foldKeymap } from "@codemirror/language";
+import { bracketMatching, foldedRanges, foldGutter, foldKeymap, unfoldEffect } from "@codemirror/language";
 import { highlightSelectionMatches, openSearchPanel, search, searchKeymap } from "@codemirror/search";
-import { Annotation, Compartment, EditorState } from "@codemirror/state";
+import { Annotation, Compartment, EditorState, type StateEffect } from "@codemirror/state";
 import { drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
 import { bibtexColors } from "./bibtex-colors";
 import { bibtexFolding } from "./bibtex-folding";
@@ -39,9 +39,17 @@ export class BibEditor {
   update(content: string): void {
     if (content === this.getText()) return;
     const { text, breaks } = readLineBreaks(content);
-    const { doc } = this.view.state;
+    const { state } = this.view;
+    const { doc } = state;
+    const changes = state.changes(lineChanges(doc.toString(), text) ?? { from: 0, to: doc.length, insert: text });
+    // A fold would grow over text that is added in it. Deleting the fold would then delete unseen entries.
+    const unfold: StateEffect<unknown>[] = [];
+    foldedRanges(state).between(0, doc.length, (from, to) => {
+      if (changes.touchesRange(from, to)) unfold.push(unfoldEffect.of({ from, to }));
+    });
+    this.view.dispatch({ effects: unfold });
     this.view.dispatch({
-      changes: lineChanges(doc.toString(), text) ?? { from: 0, to: doc.length, insert: text },
+      changes,
       effects: [setLineBreaks.of(breaks), this.history.reconfigure([])],
       annotations: fromFile.of(true),
     });
@@ -84,7 +92,7 @@ export class BibEditor {
         bibtexFolding,
         lineNumbers(),
         foldGutter(),
-        bracketMatching(),
+        bracketMatching({ brackets: "{}" }), // Parentheses in values are often unpaired: 1) 2)
         closeBrackets(),
         this.history.of(history()),
         drawSelection(),

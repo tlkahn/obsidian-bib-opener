@@ -143,6 +143,30 @@ describe("recovery", () => {
     },
   );
 
+  it("finds indented entries after an open brace", () => {
+    const text = "@misc{k,\n title={open\n  @book{b,\n    year=2024\n  }\n  @misc{c, year=2025}";
+    expect(styled(text).filter((t) => t.startsWith("keyword"))).toEqual(["keyword:@misc", "keyword:@book", "keyword:@misc"]);
+  });
+
+  it("does not take a mention in a wrapped value for an entry", () => {
+    expect(styled("@misc{k, abstract = {as\n  @smith (2020) and\n  @lee{x} show}}").slice(3)).toEqual([
+      "string:{as",
+      "string:@smith (2020) and",
+      "string:@lee{x} show}",
+    ]);
+  });
+
+  it.each([
+    "@comment\n{\n@misc{hidden, title = {x}}\n}\n@misc{active}",
+    "@comment(\n@misc{hidden, title = {x}}\n)\n@misc{active}",
+  ])("keeps entries disabled in %j", (text) => {
+    expect(without("comment", styled(text))).toEqual(["keyword:@misc", "labelName:active"]);
+  });
+
+  it("accepts a hyphen in the type", () => {
+    expect(styled("@software-version{k}")).toEqual(["keyword:@software-version", "labelName:k"]);
+  });
+
   it("keeps entries inside @comment{...} disabled", () => {
     expect(styled("@comment{\n@book{b,\n year = 1}\n}\n@misc{k}")).toEqual([
       "comment:@comment{",
