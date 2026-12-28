@@ -1,4 +1,4 @@
-import { redo, undo } from "@codemirror/commands";
+import { cursorLineEnd, deleteCharBackward, redo, undo } from "@codemirror/commands";
 import { foldCode, foldedRanges } from "@codemirror/language";
 import { EditorView } from "@codemirror/view";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -42,7 +42,7 @@ describe("lossless text", () => {
 
   it("changes only the edited place in a mixed file", () => {
     editor.load("a\r\nb\nc\rd\r\n");
-    type(editor.getText().indexOf("b"), "X");
+    type(editor.view.state.doc.toString().indexOf("b"), "X");
     expect(editor.getText()).toBe("a\r\nXb\nc\rd\r\n");
   });
 });
@@ -146,5 +146,83 @@ describe("brackets and folding", () => {
     editor.load("@misc{k,\n}\n");
     foldCode(editor.view);
     expect(foldedRanges(editor.view.state).size).toBe(1);
+  });
+});
+
+describe("undo after an external change", () => {
+  it("puts deleted text back into its own line", () => {
+    editor.load("one\ntwo\nthree\n");
+    type(5, "", 6);
+    editor.update("ONE\nto\nTHREE\n");
+    undo(editor.view);
+    expect(editor.getText()).toBe("ONE\ntwo\nTHREE\n");
+  });
+
+  it("is not possible when the texts are too different to follow", () => {
+    const lines = (word: string) => Array.from({ length: 1500 }, (_, i) => `${word}${i}\n`).join("");
+    editor.load(lines("a"));
+    type(0, "x");
+    editor.view.dispatch({ selection: { anchor: 5000 } });
+    editor.update("short\n");
+    undo(editor.view);
+    expect(editor.getText()).toBe("short\n");
+    type(0, "y");
+    undo(editor.view);
+    expect(editor.getText()).toBe("short\n");
+  });
+
+  it("keeps cursor and undo when the kind of line ending changes", () => {
+    editor.load("a\nb\n");
+    type(2, "X");
+    editor.view.dispatch({ selection: { anchor: 3 } });
+    editor.update("a\nXb\nc\r\n");
+    expect(editor.view.state.selection.main.head).toBe(3);
+    undo(editor.view);
+    expect(editor.getText()).toBe("a\nb\nc\r\n");
+  });
+});
+
+describe("mixed line endings", () => {
+  it("does not split a CRLF when typing at the end of a line", () => {
+    editor.load("a\r\nb\nc");
+    cursorLineEnd(editor.view);
+    type(editor.view.state.selection.main.head, "X");
+    expect(editor.getText()).toBe("aX\r\nb\nc");
+  });
+
+  it("joins lines as a whole, and undo and redo restore the line break", () => {
+    editor.load("a\nb\r\nc\nd");
+    editor.view.dispatch({ selection: { anchor: 4 } });
+    deleteCharBackward(editor.view);
+    expect(editor.getText()).toBe("a\nbc\nd");
+    undo(editor.view);
+    expect(editor.getText()).toBe("a\nb\r\nc\nd");
+    redo(editor.view);
+    expect(editor.getText()).toBe("a\nbc\nd");
+  });
+
+  it("gives new lines the most common line break of the file", () => {
+    editor.load("a\r\nb\nc\r\n");
+    type(1, "\nx");
+    expect(editor.getText()).toBe("a\r\nx\r\nb\nc\r\n");
+  });
+
+  it("returns to the original after undoing any edits", () => {
+    let seed = 7;
+    const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+    const parts = ["a", "bc", "\n", "\r\n", "\r", "\n\n"];
+    const text = (n: number) => Array.from({ length: n }, () => parts[random(parts.length)]).join("");
+    for (let round = 0; round < 200; round++) {
+      const original = text(12);
+      editor.load(original);
+      for (let step = 0; step < 6; step++) {
+        const from = random(editor.view.state.doc.length + 1);
+        type(from, text(random(3)), Math.min(from + random(4), editor.view.state.doc.length));
+      }
+      while (undo(editor.view)) {
+        // Undo everything.
+      }
+      expect(editor.getText()).toBe(original);
+    }
   });
 });
