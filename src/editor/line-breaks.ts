@@ -1,5 +1,5 @@
 import { invertedEffects } from "@codemirror/commands";
-import { RangeSet, RangeValue, StateEffect, StateField, type EditorState, type Extension } from "@codemirror/state";
+import { RangeSet, RangeValue, StateEffect, StateField, type ChangeSet, type EditorState, type Extension } from "@codemirror/state";
 
 /*
  * CodeMirror documents know only one kind of line break. This keeps the original kinds beside the
@@ -80,10 +80,20 @@ export function writeLineBreaks(state: EditorState): string {
 /** Replaces all line breaks. */
 export const setLineBreaks = StateEffect.define<LineBreaks>();
 
+/** RangeSet.map keeps a mark if its line break was replaced and not just deleted. So those go first. */
+function mapMarks(marks: RangeSet<BreakMark>, changes: ChangeSet): RangeSet<BreakMark> {
+  if (marks.size === 0) return marks;
+  changes.iterChangedRanges((from, to) => {
+    if (from === to) return;
+    marks = marks.update({ filterFrom: from, filterTo: to, filter: (at) => at < from || at >= to });
+  });
+  return marks.map(changes);
+}
+
 const lineBreaksField = StateField.define<LineBreaks>({
   create: () => ({ common: "\n", others: noMarks }),
   update(value, transaction) {
-    const others = transaction.docChanged ? value.others.map(transaction.changes) : value.others;
+    const others = transaction.docChanged ? mapMarks(value.others, transaction.changes) : value.others;
     let next = others === value.others ? value : { common: value.common, others };
     for (const effect of transaction.effects) if (effect.is(setLineBreaks)) next = effect.value;
     return next;

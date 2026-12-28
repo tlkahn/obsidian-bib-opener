@@ -21,6 +21,21 @@ describe("minimalChange", () => {
   });
 });
 
+describe("surrogate pairs", () => {
+  it.each([
+    ["same first half", "{\u{20000}abc}", "{\u{20001}xyz}"],
+    ["same second half", "{\u{20000}}", "{\u{20400}}"],
+    ["inserted next to an equal one", "\u{20000}", "\u{20000}\u{20000}"],
+  ])("are never split: %s", (_name, before, after) => {
+    const { from, to, insert } = minimalChange(before, after)!;
+    const whole = (text: string) => !/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/.test(text);
+    for (const part of [before.slice(0, from), before.slice(from, to), before.slice(to), insert]) {
+      expect(whole(part), JSON.stringify(part)).toBe(true);
+    }
+    expect(before.slice(0, from) + insert + before.slice(to)).toBe(after);
+  });
+});
+
 describe("lineChanges", () => {
   const apply = (text: string, changes: { from: number; to: number; insert: string }[]) =>
     [...changes].reverse().reduce((t, { from, to, insert }) => t.slice(0, from) + insert + t.slice(to), text);

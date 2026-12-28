@@ -7,12 +7,17 @@ export interface TextChange {
 /** Above this many added and removed lines, comparing gets slow and the result means little. */
 const MAX_CHANGED_LINES = 1000;
 
+const isHighSurrogate = (unit: number) => unit >= 0xd800 && unit <= 0xdbff;
+const isLowSurrogate = (unit: number) => unit >= 0xdc00 && unit <= 0xdfff;
+
 /** The smallest single replacement that turns `before` into `after`, or null if they are equal. */
 export function minimalChange(before: string, after: string): TextChange | null {
   if (before === after) return null;
   const shorter = Math.min(before.length, after.length);
   let start = 0;
   while (start < shorter && before.charCodeAt(start) === after.charCodeAt(start)) start++;
+  // Characters such as 𠀀 are two units long. A cursor must never end up between them.
+  if (start > 0 && isHighSurrogate(before.charCodeAt(start - 1))) start--;
   let end = 0;
   while (
     end < shorter - start &&
@@ -20,6 +25,7 @@ export function minimalChange(before: string, after: string): TextChange | null 
   ) {
     end++;
   }
+  if (end > 0 && isLowSurrogate(before.charCodeAt(before.length - end))) end--;
   return { from: start, to: before.length - end, insert: after.slice(start, after.length - end) };
 }
 
