@@ -1,0 +1,37 @@
+name: Release
+on:
+  push:
+    tags: ["[0-9]*", "v[0-9]*"]
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm run check-release -- "$TAG"
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      # Private repositories can only do this on an Enterprise plan.
+      - uses: actions/attest@v4
+        if: ${{ !github.event.repository.private }}
+        with:
+          subject-path: |
+            main.js
+            manifest.json
+            styles.css
+      # A draft, so that a person writes the notes and publishes it.
+      - run: gh release create "$TAG" --title "$TAG" --verify-tag --draft main.js manifest.json styles.css
+        env:
+          GH_TOKEN: ${{ github.token }}

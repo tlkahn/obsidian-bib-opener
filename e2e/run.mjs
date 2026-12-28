@@ -26,6 +26,7 @@ async function mainCases() {
     "other.bib": "@misc{other,\n}\n",
     "note.md": "[[refs.bib]]\n",
     "entries.bib": "@misc{a,\n}\n\n@book{knuth:84,\n  title = {{TeX}book},\n  author = {Knuth, Donald},\n  year = 1984\n}\n",
+    "long.bib": `@misc{k,\n  title = {${"word ".repeat(200)}}\n}\n`,
     "link.md": "[[entries.bib#knuth:84]]\n",
   };
   const o = await startObsidian({ files });
@@ -267,6 +268,125 @@ async function mainCases() {
         return text;
       });
       assert.equal(copied, "[@knuth:84]");
+    });
+
+    await check("the settings window changes an open file at once, and the choice is saved", async () => {
+      await open("refs.bib", { focus: true });
+      const seen = await o.run(async () => {
+        const look = () => ({
+          numbers: cm().dom.querySelector(".cm-lineNumbers") !== null,
+          wrapping: cm().contentDOM.classList.contains("cm-lineWrapping"),
+        });
+        const switchBoth = async () => {
+          app.setting.open(); // Opening a file closes the window
+          app.setting.openTabById("bib-opener");
+          await sleep(300);
+          const toggles = app.setting.activeTab.containerEl.querySelectorAll(".checkbox-container");
+          for (const toggle of toggles) toggle.click();
+          await sleep(300);
+          app.setting.close();
+          return toggles.length;
+        };
+        const before = look();
+        const count = await switchBoth();
+        const after = look();
+        await app.plugins.disablePlugin("bib-opener");
+        await app.plugins.enablePlugin("bib-opener");
+        await app.workspace.getLeaf(false).openFile(file("refs.bib"), { active: true });
+        await sleep(300);
+        const reloaded = look();
+        await switchBoth();
+        return { count, before, after, reloaded, restored: look() };
+      });
+      const on = { numbers: true, wrapping: true };
+      const off = { numbers: false, wrapping: false };
+      assert.deepEqual(seen, { count: 2, before: on, after: off, reloaded: off, restored: on });
+    });
+
+    await check("line numbers stay readable when long lines scroll sideways", async () => {
+      await open("refs.bib", { focus: true });
+      const [actual, expected] = await o.run(() => {
+        const probe = document.body.createDiv();
+        probe.style.color = "var(--background-primary)";
+        const colours = [getComputedStyle(cm().dom.querySelector(".cm-gutters")).backgroundColor, getComputedStyle(probe).color];
+        probe.remove();
+        return colours;
+      });
+      assert.equal(actual, expected);
+    });
+
+    await check("turning off line wrapping keeps the cursor in view", async () => {
+      await open("long.bib", { focus: true });
+      const seen = await o.run(async () => {
+        const view = cm();
+        view.dispatch({ selection: { anchor: 900 }, scrollIntoView: true });
+        await sleep(300); // Until the scrolling is done
+        const wrap = async (lineWrapping) => {
+          await app.plugins.plugins["bib-opener"].changeSettings({ lineWrapping, lineNumbers: true });
+          await sleep(300);
+        };
+        view.contentDOM.blur(); // As in the settings window. With focus, the browser scrolls by itself.
+        await wrap(false);
+        view.focus();
+        await sleep(200);
+        const caret = view.coordsAtPos(900);
+        const box = view.scrollDOM.getBoundingClientRect();
+        const wide = view.scrollDOM.scrollWidth > view.scrollDOM.clientWidth;
+        await wrap(true);
+        return { wide, inside: !!caret && caret.left >= box.left && caret.left <= box.right };
+      });
+      assert.deepEqual(seen, { wide: true, inside: true });
+    });
+
+    await check("the reading position stays when a setting changes, and a file opens at its start", async () => {
+      await open("long.bib", { focus: true });
+      const seen = await o.run(async () => {
+        const plugin = app.plugins.plugins["bib-opener"];
+        const view = cm();
+        view.dom.style.height = "60px"; // So that the wrapped line is higher than the window
+        view.dispatch({ selection: { anchor: 25 } });
+        await sleep(200);
+        view.scrollDOM.scrollTop = 80;
+        await sleep(200);
+        const before = view.scrollDOM.scrollTop;
+        await plugin.changeSettings({ lineWrapping: true, lineNumbers: false });
+        await sleep(300);
+        const after = view.scrollDOM.scrollTop;
+        view.dom.style.height = "";
+        await plugin.changeSettings({ lineWrapping: false, lineNumbers: true });
+        view.scrollDOM.scrollLeft = 900;
+        await sleep(200);
+        const sideways = view.scrollDOM.scrollLeft;
+        app.workspace.activeLeaf.view.setViewData(view.state.doc.toString().replace("{k,", "{b,"), true);
+        await sleep(300);
+        const opened = view.scrollDOM.scrollLeft;
+        app.workspace.activeLeaf.view.setViewData(view.state.doc.toString().replace("{b,", "{k,"), true);
+        await plugin.changeSettings({ lineWrapping: true, lineNumbers: true });
+        return { scrolled: before > 0, kept: Math.abs(after - before) < 5, sideways: sideways > 0, opened };
+      });
+      assert.deepEqual(seen, { scrolled: true, kept: true, sideways: true, opened: 0 });
+    });
+
+    await check("settings do not scroll sideways to a cursor that was out of sight", async () => {
+      await open("long.bib", { focus: true });
+      const seen = await o.run(async () => {
+        const plugin = app.plugins.plugins["bib-opener"];
+        const view = cm();
+        const set = async (lineWrapping, lineNumbers) => {
+          await plugin.changeSettings({ lineWrapping, lineNumbers });
+          await sleep(300);
+        };
+        await set(false, true);
+        view.dispatch({ selection: { anchor: 25 } });
+        await sleep(200);
+        view.scrollDOM.scrollLeft = 900;
+        await sleep(200);
+        await set(false, false);
+        const sideways = view.scrollDOM.scrollLeft;
+        await set(true, true);
+        return sideways;
+      });
+      assert.equal(seen, 900);
     });
 
     await check("the commands are not offered in a note", async () => {

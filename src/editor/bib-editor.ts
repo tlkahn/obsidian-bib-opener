@@ -2,7 +2,15 @@ import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { bracketMatching, foldGutter, foldKeymap, syntaxTree, type MatchResult } from "@codemirror/language";
 import { highlightSelectionMatches, openSearchPanel, searchKeymap } from "@codemirror/search";
-import { Annotation, Compartment, EditorSelection, EditorState, type ChangeSet, type Range } from "@codemirror/state";
+import {
+  Annotation,
+  Compartment,
+  EditorSelection,
+  EditorState,
+  type ChangeSet,
+  type Extension,
+  type Range,
+} from "@codemirror/state";
 import { Decoration, drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
 import { bibtexColors } from "./bibtex-colors";
 import { bibtexFolding } from "./bibtex-folding";
@@ -15,6 +23,16 @@ import { obsidianTheme } from "./theme";
 
 /** Marks changes that come from the file and not from the user. */
 const fromFile = Annotation.define<boolean>();
+
+export interface EditorOptions {
+  lineWrapping: boolean;
+  lineNumbers: boolean;
+}
+
+const optionExtensions = (options: EditorOptions): Extension => [
+  options.lineNumbers ? lineNumbers() : [],
+  options.lineWrapping ? EditorView.lineWrapping : [],
+];
 
 /**
  * Where to continue after the file has changed. Only the main selection stays, because further cursors
@@ -50,6 +68,7 @@ function markBrackets({ start, end, matched }: MatchResult, state: EditorState):
 export class BibEditor {
   readonly view: EditorView;
   private readonly history = new Compartment();
+  private readonly optionSlot = new Compartment();
   /** The text has been replaced since the user started to drag a part of it. */
   private staleDrag = false;
   private dragging = false;
@@ -58,14 +77,26 @@ export class BibEditor {
   constructor(
     parent: HTMLElement,
     private readonly onChange: () => void,
+    private options: EditorOptions = { lineWrapping: true, lineNumbers: true },
   ) {
     this.view = new EditorView({ parent, state: this.createState("") });
+  }
+
+  /** Applies to the open file and to all files that are loaded later. */
+  configure(options: EditorOptions): void {
+    this.options = options;
+    this.view.dispatch({
+      effects: this.optionSlot.reconfigure(optionExtensions(options)),
+      // Without wrapping, the cursor can be far to the right.
+      scrollIntoView: this.isCursorVisible(),
+    });
   }
 
   /** Show another file. Cursor and undo history start fresh. */
   load(content: string): void {
     this.staleDrag = true;
     this.view.setState(this.createState(content));
+    this.view.scrollDOM.scrollTo?.(0, 0); // The old file could have been scrolled. jsdom has no scrollTo.
   }
 
   /**
@@ -123,6 +154,15 @@ export class BibEditor {
     this.view.destroy();
   }
 
+  private isCursorVisible(): boolean {
+    const { scrollDOM, state } = this.view;
+    if (scrollDOM.clientHeight === 0) return false; // A tab in the background
+    const cursor = this.view.coordsAtPos(state.selection.main.head);
+    const window = scrollDOM.getBoundingClientRect();
+    if (!cursor || cursor.bottom <= window.top || cursor.top >= window.bottom) return false;
+    return cursor.right > window.left && cursor.left < window.right;
+  }
+
   private createState(content: string): EditorState {
     const { text, breaks } = readLineBreaks(content);
     return EditorState.create({
@@ -133,7 +173,7 @@ export class BibEditor {
         bibtexLanguage,
         bibtexColors,
         bibtexFolding,
-        lineNumbers(),
+        this.optionSlot.of(optionExtensions(this.options)),
         foldGutter(),
         bracketMatching({ brackets: "{}", renderMatch: markBrackets }), // Parentheses in values are often unpaired: 1) 2)
         closeBrackets(),
@@ -143,7 +183,6 @@ export class BibEditor {
         highlightSelectionMatches(),
         literalSearch,
         safeSelection,
-        EditorView.lineWrapping,
         keymap.of([...closeBracketsKeymap, ...foldKeymap, ...searchKeymap, ...historyKeymap, ...defaultKeymap, indentWithTab]),
         EditorView.domEventHandlers({
           dragstart: () => {

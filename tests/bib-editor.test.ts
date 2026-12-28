@@ -1018,3 +1018,31 @@ describe("syntax colours", () => {
     expect(styled()).toContain("bib-type:@misc");
   });
 });
+
+describe("configure", () => {
+  const seen = () => ({
+    numbers: editor.view.dom.querySelector(".cm-lineNumbers") !== null,
+    wrapping: editor.view.contentDOM.classList.contains("cm-lineWrapping"),
+  });
+
+  it("shows line numbers and wraps lines by default", () => {
+    expect(seen()).toEqual({ numbers: true, wrapping: true });
+  });
+
+  it("switches each option by itself, also for the next file", () => {
+    editor.configure({ lineNumbers: false, lineWrapping: true });
+    expect(seen()).toEqual({ numbers: false, wrapping: true });
+    editor.configure({ lineNumbers: true, lineWrapping: false });
+    editor.load("@misc{next,}");
+    expect(seen()).toEqual({ numbers: true, wrapping: false });
+  });
+
+  it("keeps cursor and undo history", () => {
+    editor.load("ab");
+    editor.view.dispatch({ changes: { from: 1, insert: "X" }, selection: { anchor: 2 }, userEvent: "input" });
+    editor.configure({ lineNumbers: false, lineWrapping: false });
+    expect(editor.view.state.selection.main.head).toBe(2);
+    expect(undo(editor.view)).toBe(true);
+    expect(editor.getText()).toBe("ab");
+  });
+});
