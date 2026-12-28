@@ -1,13 +1,26 @@
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
-import { highlightSelectionMatches, openSearchPanel, search, searchKeymap } from "@codemirror/search";
-import { Annotation, Compartment, EditorState } from "@codemirror/state";
+import { highlightSelectionMatches, openSearchPanel, searchKeymap } from "@codemirror/search";
+import { Annotation, Compartment, EditorSelection, EditorState, type ChangeSet } from "@codemirror/state";
 import { drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
 import { lineBreaks, readLineBreaks, setLineBreaks, writeLineBreaks } from "./line-breaks";
+import { literalSearch } from "./literal-search";
 import { lineChanges } from "./text-change";
 import { obsidianTheme } from "./theme";
 
 /** Marks changes that come from the file and not from the user. */
 const fromFile = Annotation.define<boolean>();
+
+/** Like EditorSelection.map, which returns a range that ends before it starts if its text was replaced. */
+function mapSelection(selection: EditorSelection, changes: ChangeSet): EditorSelection {
+  const ranges = selection.ranges.map(({ empty, from, to, anchor, head }) => {
+    if (empty) return EditorSelection.cursor(changes.mapPos(head, -1));
+    const start = changes.mapPos(from, 1);
+    const end = changes.mapPos(to, -1);
+    if (start >= end) return EditorSelection.cursor(end);
+    return anchor < head ? EditorSelection.range(start, end) : EditorSelection.range(end, start);
+  });
+  return EditorSelection.create(ranges, selection.mainIndex);
+}
 
 /** The CodeMirror side of the view. It knows nothing about Obsidian. */
 export class BibEditor {
@@ -34,9 +47,12 @@ export class BibEditor {
   update(content: string): void {
     if (content === this.getText()) return;
     const { text, breaks } = readLineBreaks(content);
-    const { doc } = this.view.state;
+    const { state } = this.view;
+    const { doc } = state;
+    const changes = state.changes(lineChanges(doc.toString(), text) ?? { from: 0, to: doc.length, insert: text });
     this.view.dispatch({
-      changes: lineChanges(doc.toString(), text) ?? { from: 0, to: doc.length, insert: text },
+      changes,
+      selection: mapSelection(state.selection, changes),
       effects: [setLineBreaks.of(breaks), this.history.reconfigure([])],
       annotations: fromFile.of(true),
     });
@@ -79,7 +95,8 @@ export class BibEditor {
         drawSelection(),
         highlightActiveLine(),
         highlightSelectionMatches(),
-        search({ top: true }),
+        literalSearch,
+        EditorState.allowMultipleSelections.of(true),
         EditorView.lineWrapping,
         keymap.of([...searchKeymap, ...historyKeymap, ...defaultKeymap, indentWithTab]),
         EditorView.updateListener.of((update) => {

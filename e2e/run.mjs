@@ -135,6 +135,28 @@ async function mainCases() {
       assert.equal(await o.run(() => !!document.querySelector(".bib-opener-view .cm-search")), false);
     });
 
+    await check("replace all writes a LaTeX command literally", async () => {
+      await writeFile(join(o.vault, "other.bib"), "title={foo foo}\n");
+      await o.run(() => sleep(500));
+      await open("other.bib", { line: 0, focus: true });
+      await o.press("f", "KeyF", 70, META);
+      await o.insertText("foo");
+      await o.press("Tab", "Tab", 9);
+      const matches = await o.run(() => {
+        const field = cm().dom.querySelector(".cm-search [name=replace]");
+        field.focus();
+        return cm().dom.querySelectorAll(".cm-searchMatch").length;
+      });
+      await o.insertText("\\textit{Bar}");
+      await o.run(async () => {
+        cm().dom.querySelector(".cm-search [name=replace]").dispatchEvent(new Event("change"));
+        cm().dom.querySelector(".cm-search [name=replaceAll]").click();
+        await app.workspace.activeLeaf.view.save();
+      });
+      assert.equal(matches, 2);
+      assert.equal(await disk("other.bib"), "title={\\textit{Bar} \\textit{Bar}}\n");
+    });
+
     await check("caret, selection and panels follow the dark theme", async () => {
       await o.run(async () => {
         app.changeTheme("obsidian");
