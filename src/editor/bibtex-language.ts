@@ -23,10 +23,10 @@ export interface State {
 const ENTRY = /^@[\w-]+\s*[{(]/;
 
 /**
- * A line that starts a new entry even if the one above is still open. With leading space it needs more
- * proof, because wrapped values contain lines such as "  @smith (2020) shows".
+ * A line that starts a new entry even if the one above is still open. Wrapped values contain lines such as
+ * "@smith (2020) shows". So with "(" or leading space, a key with "," or "=" has to follow.
  */
-const NEXT_ENTRY = /^(?:@[\w-]+\s*[{(]|\s+@[\w-]+\s*[{(]\s*(?:[^\s,={}()"#%]+\s*(?:[,=]|$)|$))/;
+const NEXT_ENTRY = /^(?:@[\w-]+\s*(?:\{|$)|\s*@[\w-]+\s*[{(]\s*(?:[^\s,={}()"#%]+\s*(?:[,=]|$)|$))/;
 
 export const startState = (): State => ({ mode: "outside", type: "", close: "}", depth: 0 });
 
@@ -59,6 +59,11 @@ export function token(stream: StringStream, state: State): string | null {
 }
 
 function outside(stream: StringStream, state: State): string {
+  // As in pandoc and Biber. Classic BibTeX would read an entry after "%".
+  if (stream.peek() === "%") {
+    stream.skipToEnd();
+    return "comment";
+  }
   if (stream.match(/^@comment(?![\w-])/i)) {
     // The bracket may follow on the next line. Any other text makes it a comment of one line.
     if (stream.match(/^\s*(?:[{(]|$)/, false)) {
@@ -78,7 +83,7 @@ function outside(stream: StringStream, state: State): string {
     return "keyword";
   }
   stream.next();
-  while (!stream.eol() && !stream.match(ENTRY, false)) stream.next();
+  while (!stream.eol() && stream.peek() !== "%" && !stream.match(ENTRY, false)) stream.next();
   return "comment";
 }
 

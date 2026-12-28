@@ -130,7 +130,29 @@ describe("comments", () => {
   });
 });
 
+describe("percent signs outside entries", () => {
+  it.each([
+    "  % @article{old, title={Old}}\n@misc{active}",
+    "% @comment{\n@misc{active}\n% }",
+    "text % @misc{old}\n@misc{active}",
+  ])("start a comment in %j", (text) => {
+    expect(without("comment", styled(text))).toEqual(["keyword:@misc", "labelName:active"]);
+  });
+});
+
 describe("recovery", () => {
+  it("finds types that stand alone on their line", () => {
+    const text = "@misc\n{a,\n title={open\n@book\n{b,\n}\n@misc\n{c,\n}";
+    expect(styled(text).filter((t) => t.startsWith("labelName"))).toEqual(["labelName:a", "labelName:b", "labelName:c"]);
+  });
+
+  it("does not take a mention at the start of a line in a value for an entry", () => {
+    expect(styled("@misc{a, abstract={see\n@smith (2020) for details.}}").slice(3)).toEqual([
+      "string:{see",
+      "string:@smith (2020) for details.}",
+    ]);
+  });
+
   it.each(["@misc{a,\n f = {open\n", '@misc{a,\n f = "open\n', "@misc{a,\n f = 1\n", "@misc{a\n", "@misc\n"])(
     "%j does not swallow the next entry",
     (broken) => {
