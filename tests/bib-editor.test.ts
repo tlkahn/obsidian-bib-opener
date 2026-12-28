@@ -159,6 +159,42 @@ describe("brackets and folding", () => {
     expect(folds).toEqual(["\n year=2023\n"]);
   });
 
+  describe("after a change of the first line of a folded block", () => {
+    const text = "@comment{ disabled\n@misc{b, year=2025}\n% }\n";
+    beforeEach(() => {
+      editor.load(text);
+      foldCode(editor.view);
+      expect(foldedRanges(editor.view.state).size).toBe(1);
+    });
+
+    it("by the user, hidden entries become visible", () => {
+      type(0, "%", "@comment{".length);
+      expect(foldedRanges(editor.view.state).size).toBe(0);
+    });
+
+    it("by another program, hidden entries become visible", () => {
+      editor.update(text.replace("@comment{", "%"));
+      expect(foldedRanges(editor.view.state).size).toBe(0);
+    });
+  });
+
+  it("keeps a fold when a change does not alter what it hides", () => {
+    editor.load("@misc{a,\n year=1\n}\n@misc{b,\n}\n");
+    foldCode(editor.view);
+    type(6, "xyz");
+    type(editor.view.state.doc.length, "% end");
+    expect(foldedRanges(editor.view.state).size).toBe(1);
+  });
+
+  it("opens a fold when undo changes what it hides", () => {
+    editor.load("@misc{a,\n year=1\n}\n");
+    type(0, "%");
+    undo(editor.view);
+    foldCode(editor.view);
+    redo(editor.view);
+    expect(foldedRanges(editor.view.state).size).toBe(0);
+  });
+
   it("does not take a parenthesis in a value for a wrong bracket", () => {
     editor.load("@misc{k, note = {1) Read}}");
     editor.focus();

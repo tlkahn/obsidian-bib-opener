@@ -1,8 +1,8 @@
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
-import { bracketMatching, foldedRanges, foldGutter, foldKeymap, unfoldEffect } from "@codemirror/language";
+import { bracketMatching, foldGutter, foldKeymap } from "@codemirror/language";
 import { highlightSelectionMatches, openSearchPanel, searchKeymap } from "@codemirror/search";
-import { Annotation, Compartment, EditorSelection, EditorState, type StateEffect } from "@codemirror/state";
+import { Annotation, Compartment, EditorSelection, EditorState } from "@codemirror/state";
 import { drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
 import { bibtexColors } from "./bibtex-colors";
 import { bibtexFolding } from "./bibtex-folding";
@@ -44,12 +44,6 @@ export class BibEditor {
     const { state } = this.view;
     const { doc } = state;
     const changes = state.changes(lineChanges(doc.toString(), text) ?? { from: 0, to: doc.length, insert: text });
-    // A fold would grow over text that is added in it. Deleting the fold would then delete unseen entries.
-    const unfold: StateEffect<unknown>[] = [];
-    foldedRanges(state).between(0, doc.length, (from, to) => {
-      if (changes.touchesRange(from, to)) unfold.push(unfoldEffect.of({ from, to }));
-    });
-    this.view.dispatch({ effects: unfold });
     // Further cursors could end up in other entries, where the user does not expect to type.
     const main = EditorSelection.create([state.selection.main]);
     this.view.dispatch({

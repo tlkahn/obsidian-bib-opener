@@ -39,6 +39,10 @@ describe("entryFoldRange", () => {
     expect(folded("@misc{k,\n f = {a\n\n@book{b,\n}")).toBe("@misc{k,...\n\n@book{b,\n}");
   });
 
+  it("stops an unclosed entry before a comment block", () => {
+    expect(folded("@misc{a,\n title={open\n@comment{keep}\n@book{b,}")).toBe("@misc{a,...\n@comment{keep}\n@book{b,}");
+  });
+
   it("stops an unclosed entry before an indented one", () => {
     expect(folded("@misc{k,\n title={open\n  @book{b,\n  }")).toBe("@misc{k,...\n  @book{b,\n  }");
   });
