@@ -1,7 +1,12 @@
+import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { bracketMatching, foldGutter, foldKeymap, syntaxTree, type MatchResult } from "@codemirror/language";
 import { highlightSelectionMatches, openSearchPanel, searchKeymap } from "@codemirror/search";
-import { Annotation, Compartment, EditorSelection, EditorState, type ChangeSet } from "@codemirror/state";
-import { drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
+import { Annotation, Compartment, EditorSelection, EditorState, type ChangeSet, type Range } from "@codemirror/state";
+import { Decoration, drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
+import { bibtexColors } from "./bibtex-colors";
+import { bibtexFolding } from "./bibtex-folding";
+import { bibtexLanguage } from "./bibtex-language";
 import { lineBreaks, readLineBreaks, setLineBreaks, writeLineBreaks } from "./line-breaks";
 import { literalSearch } from "./literal-search";
 import { mapSelection, outOfLetters, safeSelection } from "./safe-selection";
@@ -29,6 +34,16 @@ function selectionAfterUpdate({ doc, selection: { main } }: EditorState, changes
   const head = find.cursor(main.head, !main.empty && main.head === main.to ? "end" : undefined);
   if (head) return EditorSelection.single(head.position);
   return mapSelection(EditorSelection.create([EditorSelection.cursor(main.head)]), changes);
+}
+
+const pairedBracket = Decoration.mark({ class: "cm-matchingBracket" });
+const unpairedBracket = Decoration.mark({ class: "cm-nonmatchingBracket" });
+
+/** Large texts are read in steps. Before the end is reached, a bracket can look unpaired although it is not. */
+function markBrackets({ start, end, matched }: MatchResult, state: EditorState): Range<Decoration>[] {
+  if (!matched && syntaxTree(state).length < state.doc.length) return [];
+  const mark = matched ? pairedBracket : unpairedBracket;
+  return [start, ...(end ? [end] : [])].map(({ from, to }) => mark.range(from, to));
 }
 
 /** The CodeMirror side of the view. It knows nothing about Obsidian. */
@@ -104,7 +119,13 @@ export class BibEditor {
       extensions: [
         obsidianTheme,
         lineBreaks(breaks),
+        bibtexLanguage,
+        bibtexColors,
+        bibtexFolding,
         lineNumbers(),
+        foldGutter(),
+        bracketMatching({ brackets: "{}", renderMatch: markBrackets }), // Parentheses in values are often unpaired: 1) 2)
+        closeBrackets(),
         this.history.of(history()),
         drawSelection(),
         highlightActiveLine(),
@@ -112,7 +133,7 @@ export class BibEditor {
         literalSearch,
         safeSelection,
         EditorView.lineWrapping,
-        keymap.of([...searchKeymap, ...historyKeymap, ...defaultKeymap, indentWithTab]),
+        keymap.of([...closeBracketsKeymap, ...foldKeymap, ...searchKeymap, ...historyKeymap, ...defaultKeymap, indentWithTab]),
         EditorView.domEventHandlers({
           dragstart: () => {
             this.dragging = true;
