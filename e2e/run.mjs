@@ -133,6 +133,67 @@ async function mainCases() {
       assert.equal(await o.run(() => !!document.querySelector(".bib-opener-view .cm-search")), false);
     });
 
+    await check("syntax colours come from the theme", async () => {
+      await writeFile(join(o.vault, "refs.bib"), `% note\n${BIB}`);
+      await o.run(() => sleep(500));
+      await open("refs.bib", { focus: true });
+      await o.run(() => sleep(300));
+      if (process.env.E2E_SHOTS) await o.screenshot(join(process.env.E2E_SHOTS, "syntax.png"));
+      const seen = await o.run(() => {
+        const probe = document.body.createDiv();
+        const resolve = (name) => {
+          probe.style.color = `var(${name})`;
+          return getComputedStyle(probe).color;
+        };
+        const color = (text) => {
+          const span = [...cm().contentDOM.querySelectorAll(".cm-line span")].find((s) => s.textContent === text);
+          return span ? getComputedStyle(span).color : `no token ${text}`;
+        };
+        const seen = {
+          comment: [color("% note"), resolve("--code-comment")],
+          type: [color("@article"), resolve("--code-keyword")],
+          key: [color("knuth1984"), resolve("--code-function")],
+          field: [color("title"), resolve("--code-property")],
+          string: [color("{Literate Programming}"), resolve("--code-string")],
+          number: [color("1984"), resolve("--code-value")],
+        };
+        probe.remove();
+        return seen;
+      });
+      for (const [part, [actual, expected]] of Object.entries(seen)) assert.equal(actual, expected, part);
+    });
+
+    await check("a file over 1 MB opens and takes typed text without long pauses", async () => {
+      const entry = (i) => BIB.replace("knuth1984", `key${i}`).replace("}\n", `},\n  abstract = {${"Some words. ".repeat(20)}}\n`);
+      const text = Array.from({ length: 4000 }, (_, i) => entry(i)).join("\n");
+      assert.ok(text.length > 1_000_000);
+      await writeFile(join(o.vault, "big.bib"), text);
+      await o.run(async () => {
+        while (!file("big.bib")) await sleep(50);
+      });
+      const times = await o.run(async () => {
+        const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r)));
+        const measure = async (action) => {
+          const start = performance.now();
+          await action();
+          await frame();
+          return Math.round(performance.now() - start);
+        };
+        const result = { open: await measure(() => app.workspace.getLeaf(false).openFile(file("big.bib"), { active: true })) };
+        const end = cm().state.doc.length;
+        result.jump = await measure(() => cm().dispatch({ selection: { anchor: end }, scrollIntoView: true }));
+        const typing = [];
+        for (let i = 0; i < 20; i++) {
+          typing.push(await measure(() => cm().dispatch({ changes: { from: 10, insert: "x" }, userEvent: "input.type" })));
+        }
+        result.type = Math.max(...typing);
+        result.save = await measure(() => app.workspace.activeLeaf.view.save());
+        return result;
+      });
+      console.log(`      ${JSON.stringify(times)} ms for ${(text.length / 1e6).toFixed(1)} MB`);
+      assert.ok(times.open < 1500 && times.jump < 500 && times.type < 100, JSON.stringify(times));
+    });
+
     await check("caret, selection and panels follow the dark theme", async () => {
       await o.run(async () => {
         app.changeTheme("obsidian");
