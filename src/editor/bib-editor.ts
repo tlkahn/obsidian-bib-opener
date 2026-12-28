@@ -4,6 +4,7 @@ import { bracketMatching, foldGutter, foldKeymap } from "@codemirror/language";
 import { highlightSelectionMatches, openSearchPanel, search, searchKeymap } from "@codemirror/search";
 import { Annotation, Compartment, EditorState, Transaction } from "@codemirror/state";
 import { drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
+import { bibtexColors } from "./bibtex-colors";
 import { bibtexFolding } from "./bibtex-folding";
 import { bibtexLanguage } from "./bibtex-language";
 import { lineBreaks, readLineBreaks, setLineBreaks, writeLineBreaks } from "./line-breaks";
@@ -80,6 +81,7 @@ export class BibEditor {
         obsidianTheme,
         lineBreaks(breaks),
         bibtexLanguage,
+        bibtexColors,
         bibtexFolding,
         lineNumbers(),
         foldGutter(),

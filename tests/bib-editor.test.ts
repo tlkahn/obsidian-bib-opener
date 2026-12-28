@@ -226,3 +226,29 @@ describe("mixed line endings", () => {
     }
   });
 });
+
+describe("syntax colours", () => {
+  const styled = () =>
+    [...editor.view.contentDOM.querySelectorAll("[class^=bib-]")].map((e) => `${e.className}:${e.textContent}`);
+
+  it("marks tokens with classes", () => {
+    editor.load("% x\n@misc{k, year = 1}");
+    expect(styled()).toEqual([
+      "bib-comment:% x",
+      "bib-type:@misc",
+      "bib-punctuation:{",
+      "bib-key:k",
+      "bib-punctuation:,",
+      "bib-field:year",
+      "bib-punctuation:=",
+      "bib-value:1",
+      "bib-punctuation:}",
+    ]);
+  });
+
+  it("follows edits", () => {
+    editor.load("x");
+    type(0, "@misc{k}", 1);
+    expect(styled()).toContain("bib-type:@misc");
+  });
+});
