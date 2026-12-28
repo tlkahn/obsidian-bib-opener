@@ -67,43 +67,29 @@ export function writeLineBreaks(state: EditorState): string {
   return content + plain(position, text.length);
 }
 
-/** Replaces all line breaks, after the file has changed on disk. */
+/** Replaces all line breaks. */
 export const setLineBreaks = StateEffect.define<LineBreaks>();
-
-/** Puts back the kind of a line break that was deleted and now returns through undo. */
-const restoreLineBreak = StateEffect.define<{ at: number; lineBreak: LineBreak }>({
-  map: ({ at, lineBreak }, changes) => ({ at: changes.mapPos(at, 1), lineBreak }),
-});
 
 const lineBreaksField = StateField.define<LineBreaks>({
   create: () => ({ common: "\n", others: noMarks }),
   update(value, transaction) {
-    let { common, others } = value;
-    if (transaction.docChanged) others = others.map(transaction.changes);
-    for (const effect of transaction.effects) {
-      if (effect.is(setLineBreaks)) ({ common, others } = effect.value);
-      if (effect.is(restoreLineBreak)) {
-        const { at, lineBreak } = effect.value;
-        if (lineBreak === common || transaction.newDoc.sliceString(at, at + 1) !== "\n") continue;
-        others = others.update({ filter: (from) => from !== at, add: [new BreakMark(lineBreak).range(at, at + 1)] });
-      }
-    }
-    return common === value.common && others === value.others ? value : { common, others };
+    const others = transaction.docChanged ? value.others.map(transaction.changes) : value.others;
+    let next = others === value.others ? value : { common: value.common, others };
+    for (const effect of transaction.effects) if (effect.is(setLineBreaks)) next = effect.value;
+    return next;
   },
 });
 
+/**
+ * Undo brings back the complete earlier value. That is only right if every change of the document is in
+ * the history, or clears it. See BibEditor.update.
+ */
 export function lineBreaks(initial: LineBreaks): Extension {
   return [
     lineBreaksField.init(() => initial),
     invertedEffects.of((transaction) => {
-      const effects: StateEffect<unknown>[] = [];
-      const { others } = transaction.startState.field(lineBreaksField);
-      transaction.changes.iterChangedRanges((deletedFrom, deletedTo) => {
-        others.between(deletedFrom, deletedTo, (from, to, { lineBreak }) => {
-          if (from >= deletedFrom && to <= deletedTo) effects.push(restoreLineBreak.of({ at: from, lineBreak }));
-        });
-      });
-      return effects;
+      const before = transaction.startState.field(lineBreaksField);
+      return before === transaction.state.field(lineBreaksField) ? [] : [setLineBreaks.of(before)];
     }),
   ];
 }

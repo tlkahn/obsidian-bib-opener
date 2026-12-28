@@ -1,6 +1,6 @@
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { highlightSelectionMatches, openSearchPanel, search, searchKeymap } from "@codemirror/search";
-import { Annotation, Compartment, EditorState, Transaction } from "@codemirror/state";
+import { Annotation, Compartment, EditorState } from "@codemirror/state";
 import { drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
 import { lineBreaks, readLineBreaks, setLineBreaks, writeLineBreaks } from "./line-breaks";
 import { lineChanges } from "./text-change";
@@ -27,21 +27,20 @@ export class BibEditor {
     this.view.setState(this.createState(content));
   }
 
-  /** Show new content of the same file. Cursor and undo history are kept. */
+  /**
+   * Show new content of the same file. The cursor stays where it was in the text. The undo history ends:
+   * BibTeX repeats lines so often that an old undo step could be applied to the wrong entry.
+   */
   update(content: string): void {
+    if (content === this.getText()) return;
     const { text, breaks } = readLineBreaks(content);
     const { doc } = this.view.state;
-    const changes = lineChanges(doc.toString(), text);
-    if (!changes) {
-      // Undo steps cannot be placed in a text this different. They could damage other entries.
-      this.view.dispatch({ effects: this.history.reconfigure([]) });
-    }
     this.view.dispatch({
-      changes: changes ?? { from: 0, to: doc.length, insert: text },
-      effects: setLineBreaks.of(breaks),
-      annotations: [fromFile.of(true), Transaction.addToHistory.of(false)],
+      changes: lineChanges(doc.toString(), text) ?? { from: 0, to: doc.length, insert: text },
+      effects: [setLineBreaks.of(breaks), this.history.reconfigure([])],
+      annotations: fromFile.of(true),
     });
-    if (!changes) this.view.dispatch({ effects: this.history.reconfigure(history()) });
+    this.view.dispatch({ effects: this.history.reconfigure(history()) });
   }
 
   /** The content as it belongs on disk, with the line breaks of the loaded file. */
