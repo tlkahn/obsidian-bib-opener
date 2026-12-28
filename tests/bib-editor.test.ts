@@ -262,6 +262,8 @@ describe("selection", () => {
     ["@book{a,author={John Smith}}", "John", "@book{a,author={John Brown and John Smith}}", 31],
     ["@book{a,title={中国文学史}}", "文学", "@book{a,title={新编中国文学史纲要}}", 19],
     ["@book{a,author={John Smith}}", "John", "@book{a,author={John Brown and Smith, John}}", null],
+    ["@book{a,author={John Smith and John Brown}}", "John", "@book{a,author={John Brown and John Smith}}", null],
+    ["@book{a,author={John Smith and John Brown}}", "John", "@book{a,year=1,author={John Smith and John Brown}}", 23],
   ])("keeps a selection only if it is clear which text it was: %s %s", (before, selected, after, expected) => {
     editor.load(before);
     const anchor = before.indexOf(selected);

@@ -231,6 +231,23 @@ describe("fieldFinder", () => {
     expect(follow("@book{a,x={中国|文学史}}", "@book{a,x={新编中国现代文学史}}")).toBe("@book{a,x={新编中国|现代文学史}}");
   });
 
+  it("keeps the indentation with its field", () => {
+    expect(follow("@book{a,\n | x={1},\n  y={2},\n}", "@book{a,\n  y={2},\n  x={1},\n}")).toBe("@book{a,\n  y={2},\n | x={1},\n}");
+  });
+
+  it("knows a field with a comment in front of the equals sign", () => {
+    const entry = (extra: string) => `@book{a,\n x={A},\n${extra} year % a=b\n ={20|24},\n month % c\n = 5\n}`;
+    expect(follow(entry(""), entry(" y={B},\n").replace("|", ""))).toBe(entry(" y={B},\n"));
+    expect(follow("@book{a,m % a=b\n = 1|2 % c\n}", "@book{a,z=1,m={12}}")).toBe("@book{a,z=1,m={1|2}}");
+  });
+
+  it("is fast with many percent signs in one line", () => {
+    const text = `@book{a,url={${"%20".repeat(30000)}}}\n`;
+    const start = performance.now();
+    fieldFinder(text, `${text}@book{b}`).cursor(20);
+    expect(performance.now() - start).toBeLessThan(300);
+  });
+
   it("stays in a comment between entries", () => {
     const [a, b, c] = ["@book{a,x={A}}\n", "@book{b,x={B}}\n", "@book{c,x={C}}\n"];
     expect(follow(`${a}% work| on b\n${b}`, `${a}${c}% work on b\n${b}`)).toBe(`${a}${c}% work| on b\n${b}`);

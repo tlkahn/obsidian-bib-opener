@@ -86,6 +86,8 @@ interface Part extends Range {
 }
 
 interface Field extends Part {
+  /** The position behind the equals sign. */
+  start?: number;
   /** Where the text between the first and the last brace or quote is. */
   value?: { from: number; to?: number };
   /** Whether the value has several parts, as in: jan # "--" # feb */
@@ -106,7 +108,9 @@ interface Entry extends Part {
  * and before the key too.
  */
 const TOKEN =
-  /(@([\p{L}\p{M}\p{N}_-]+)(?:\s|%[^\n]*\n)*)([{(])(?:\s|%[^\n]*\n)*((?!["%])[^\s,{}=]*)|%[^\n]*|[\p{L}\p{M}\p{N}_-]+\s*(=)?|[{}()"#]/gu;
+  /(@([\p{L}\p{M}\p{N}_-]+)(?:\s|%[^\n]*\n)*)([{(])(?:\s|%[^\n]*\n)*((?!["%])[^\s,{}=]*)|([\p{L}\p{M}\p{N}_-]+)|[{}()"#%]/gu;
+
+const EQUALS = /(?:\s|%[^\n]*\n)*=/y;
 
 /** The entries of a text, named by type and key, with their fields. The text above them is an entry without a name. */
 function readEntries(text: string): Entry[] {
@@ -135,14 +139,14 @@ function readEntries(text: string): Entry[] {
   let isQuoted = false;
   const tokens = new RegExp(TOKEN);
   for (let match = tokens.exec(text); match; match = tokens.exec(text)) {
-    const [found, beforeBracket = "", type, open, word = "", equals] = match;
+    const [found, beforeBracket = "", type, open, keyWord = "", name] = match;
     const { index } = match;
     if (type) {
       const lineStart = startOfLine(text, index);
       const closing = open === "{" ? "}" : ")";
       const isCommentBlock = type.toLowerCase() === "comment";
-      const key = isCommentBlock ? "" : (word.split(closing)[0] ?? "");
-      const keyEnd = index + found.length - word.length + key.length;
+      const key = isCommentBlock ? "" : (keyWord.split(closing)[0] ?? "");
+      const keyEnd = index + found.length - keyWord.length + key.length;
       // Entries without a closing bracket end where the next one starts. "@smith (2020)" is a part of a value.
       const endsLast = !isComment && lineStart !== null && key !== "" && /^\s*[,=]/.test(text.slice(keyEnd, keyEnd + 100));
       if (close && !endsLast) {
@@ -153,9 +157,12 @@ function readEntries(text: string): Entry[] {
       tokens.lastIndex = isComment ? index + beforeBracket.length + 1 : keyEnd;
       startEntry(type.toLowerCase(), key, lineStart ?? index);
       [depth, isQuoted] = [0, false];
-    } else if (found.startsWith("%")) {
-      if (depth > 0 || isQuoted || isComment) tokens.lastIndex = index + 1;
-      else if (close) entries[entries.length - 1]?.comments.push({ name: found, from: index, to: index + found.length });
+    } else if (found === "%") {
+      if (depth > 0 || isQuoted || isComment) continue;
+      const lineEnd = text.indexOf("\n", index);
+      tokens.lastIndex = lineEnd < 0 ? text.length : lineEnd;
+      const comment = { name: text.slice(index, tokens.lastIndex), from: index, to: tokens.lastIndex };
+      if (close) entries[entries.length - 1]?.comments.push(comment);
     } else if (!close) continue;
     else if (found === "{") {
       if (depth === 0 && !isQuoted) field.value ??= { from: index + 1 };
@@ -170,7 +177,12 @@ function readEntries(text: string): Entry[] {
       else if (field.value) field.value.to = index;
     } else if (isQuoted) continue;
     else if (found === "#") field.isJoined = true;
-    else if (equals) startField(found.replace(/\s*=$/, "").toLowerCase(), index);
+    else if (name) {
+      EQUALS.lastIndex = tokens.lastIndex;
+      if (isComment || !EQUALS.test(text)) continue;
+      startField(name.toLowerCase(), startOfLine(text, index) ?? index);
+      field.start = tokens.lastIndex = EQUALS.lastIndex;
+    }
     else if (found === close) {
       startField("}", index + 1, index);
       [close, isComment] = ["", false];
@@ -180,13 +192,13 @@ function readEntries(text: string): Entry[] {
 }
 
 /** The value of a field without its braces or quotes, or a single word without any. Null if it is neither. */
-function valueOf(text: string, { from, to, value, isJoined }: Field): Range | null {
-  if (isJoined) return null;
+function valueOf(text: string, { start, to, value, isJoined }: Field): Range | null {
+  if (isJoined || start === undefined) return null;
   if (value) return value.to === undefined ? null : { from: value.from, to: value.to };
-  const bare = /^([^=]*=\s*)([\p{L}\p{M}\p{N}_-]+)\s*(?:,|$)/u.exec(text.slice(from, to));
+  const bare = /^(\s*)([\p{L}\p{M}\p{N}_-]+)\s*(?:[,%]|$)/u.exec(text.slice(start, to));
   if (!bare) return null;
-  const start = from + bare[1]!.length;
-  return { from: start, to: start + bare[2]!.length };
+  const from = start + bare[1]!.length;
+  return { from, to: from + bare[2]!.length };
 }
 
 /** The start of the line if there are only spaces before the position, or else null. */
@@ -304,7 +316,9 @@ export function fieldFinder(before: string, after: string) {
       const selected = before.slice(from, to);
       if (after.slice(start.position, end.position) !== selected) return null;
       const [old, now] = start.texts;
-      return countOf(selected, old) === countOf(selected, now) ? { from: start.position, to: end.position } : null;
+      // The same first name twice, for example. Only in the same value it is clear which one it was.
+      const isClear = old === now || (countOf(selected, old) <= 1 && countOf(selected, now) <= 1);
+      return isClear ? { from: start.position, to: end.position } : null;
     },
   };
 }
