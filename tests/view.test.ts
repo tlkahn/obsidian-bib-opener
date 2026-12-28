@@ -2,7 +2,7 @@ import type { WorkspaceLeaf } from "obsidian";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorView } from "@codemirror/view";
 import { BibView } from "../src/view";
-import type { Scope } from "./obsidian-mock";
+import { notices, type Scope } from "./obsidian-mock";
 
 let view: BibView;
 beforeEach(() => {
@@ -65,5 +65,45 @@ describe("BibView", () => {
     const handled = scope?.keys.get("Mod+f")?.(new KeyboardEvent("keydown"));
     expect(handled).toBe(false);
     expect(view.contentEl.querySelector(".cm-search")).not.toBeNull();
+  });
+});
+
+describe("entries in the view", () => {
+  const text = "@misc{a,\n title={A}\n}\n\n@misc{b:1,\n}\n@misc{a,\n}\n";
+  const cursorLine = () => cm().state.doc.lineAt(cm().state.selection.main.head).number;
+
+  beforeEach(() => {
+    notices.length = 0;
+    view.setViewData(text, true);
+  });
+
+  it("finds the entry at the cursor", () => {
+    view.setEphemeralState({ line: 1 });
+    expect(view.entryAtCursor()?.key).toBe("a");
+    view.setEphemeralState({ line: 3 });
+    expect(view.entryAtCursor()).toBeUndefined();
+    view.setEphemeralState({ line: 5 });
+    expect(view.entryAtCursor()?.key).toBe("b:1");
+  });
+
+  it("goes to the entry of a link, and to the first one of duplicates", () => {
+    view.setEphemeralState({ subpath: "#b:1" });
+    expect(cursorLine()).toBe(5);
+    view.setEphemeralState({ subpath: "#a" });
+    expect(cursorLine()).toBe(1);
+    expect(notices).toEqual([]);
+  });
+
+  it("explains a link to an unknown entry and stays where it is", () => {
+    view.setEphemeralState({ line: 4 });
+    view.setEphemeralState({ subpath: "#nope" });
+    expect(cursorLine()).toBe(5);
+    expect(notices).toEqual(['There is no entry "nope" in this file.']);
+  });
+
+  it("ignores an empty link part", () => {
+    view.setEphemeralState({ subpath: "#" });
+    view.setEphemeralState({ subpath: "" });
+    expect(notices).toEqual([]);
   });
 });

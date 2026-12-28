@@ -25,7 +25,7 @@ export class TextFileView {
       this.classList.add(name);
     },
   });
-  file: { basename: string } | null = null;
+  file: { basename: string; name: string } | null = null;
   requestSave = () => {};
   ephemeral: unknown[] = [];
   constructor(readonly leaf: unknown) {}
@@ -35,11 +35,30 @@ export class TextFileView {
   }
 }
 
+export class FuzzySuggestModal {
+  static opened: FuzzySuggestModal[] = [];
+  constructor(readonly app: unknown) {}
+  setPlaceholder(_text: string) {}
+  open() {
+    FuzzySuggestModal.opened.push(this);
+  }
+}
+
+export interface Command {
+  id: string;
+  name: string;
+  checkCallback(checking: boolean): boolean | void;
+}
+
 export class Plugin {
+  readonly commands = new Map<string, Command>();
   constructor(
     readonly app: unknown,
     readonly manifest: { name: string },
   ) {}
+  addCommand(command: Command) {
+    this.commands.set(command.id, command);
+  }
   registerView(_type: string, _create: (leaf: unknown) => unknown) {}
   registerExtensions(_extensions: string[], _type: string) {}
 }

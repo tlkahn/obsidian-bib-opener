@@ -1,3 +1,8 @@
 .bib-opener-view.view-content {
   padding: 0;
 }
+
+.bib-opener-suggestion-note {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
