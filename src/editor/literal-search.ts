@@ -8,15 +8,17 @@ import { EditorState, type Extension } from "@codemirror/state";
 export const literalSearch: Extension = [
   search({ top: true, literal: true }),
   EditorState.transactionFilter.of((transaction) => {
-    const isPlain = (query: SearchQuery) => !query.regexp && !query.literal;
-    if (!transaction.effects.some((effect) => effect.is(setSearchQuery) && isPlain(effect.value))) return transaction;
+    const needsFix = (query: SearchQuery) => !query.regexp && (!query.literal || query.search.includes("\n"));
+    if (!transaction.effects.some((effect) => effect.is(setSearchQuery) && needsFix(effect.value))) return transaction;
     return {
       changes: transaction.changes,
       selection: transaction.selection,
       scrollIntoView: transaction.scrollIntoView,
       effects: transaction.effects.map((effect) => {
-        if (!effect.is(setSearchQuery) || !isPlain(effect.value)) return effect;
-        const { search, caseSensitive, regexp, wholeWord, replace } = effect.value;
+        if (!effect.is(setSearchQuery) || !needsFix(effect.value)) return effect;
+        const { caseSensitive, regexp, wholeWord, replace } = effect.value;
+        // The field holds one line. It would join several selected lines and then find something else.
+        const search = effect.value.search.includes("\n") ? "" : effect.value.search;
         return setSearchQuery.of(new SearchQuery({ search, caseSensitive, regexp, wholeWord, replace, literal: true }));
       }),
     };

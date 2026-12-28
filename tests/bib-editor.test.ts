@@ -1,4 +1,7 @@
-import { cursorLineEnd, deleteCharBackward, redo, undo } from "@codemirror/commands";
+import { cursorLineEnd, deleteCharBackward, isolateHistory, redo, undo } from "@codemirror/commands";
+import { selectNextOccurrence } from "@codemirror/search";
+import { EditorSelection } from "@codemirror/state";
+import { runScopeHandlers } from "@codemirror/view";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BibEditor } from "../src/editor/bib-editor";
 import { readLineBreaks } from "../src/editor/line-breaks";
@@ -188,6 +191,42 @@ describe("selection", () => {
     expect(() => deleteCharBackward(editor.view)).not.toThrow();
   });
 
+  it("stays usable after replace all", () => {
+    editor.load("title={abcde}");
+    editor.view.dispatch({ selection: { anchor: 8, head: 11 } });
+    editor.view.dispatch({ changes: { from: 7, to: 12, insert: "XYZ" } });
+    expect(() => deleteCharBackward(editor.view)).not.toThrow();
+  });
+
+  it("keeps only the main cursor when an external change comes in", () => {
+    editor.load("foo a\nfoo b\nbar c\n");
+    editor.view.dispatch({ selection: EditorSelection.create([EditorSelection.range(0, 3), EditorSelection.range(6, 9)], 0) });
+    editor.update("foo a\nbar c\n");
+    editor.view.dispatch(editor.view.state.replaceSelection("X"));
+    expect(editor.getText()).toBe("X a\nbar c\n");
+  });
+
+  it("never sits inside a character after an external change", () => {
+    editor.load("title={\u{20000}abc}");
+    editor.view.dispatch({ selection: { anchor: 10 } });
+    editor.update("title={\u{20001}xyz}");
+    editor.view.dispatch(editor.view.state.replaceSelection("X"));
+    expect(editor.getText()).toContain("\u{20001}");
+  });
+
+  it.each([
+    ["ArrowUp", 6, 9],
+    ["ArrowDown", 0, 3],
+  ])("with several ranges at the edge does not break Alt+%s", (key, anchor, head) => {
+    editor.load("foo\nb\nfoo");
+    editor.view.dispatch({ selection: { anchor, head } });
+    selectNextOccurrence(editor.view);
+    expect(editor.view.state.selection.ranges).toHaveLength(2);
+    const event = new KeyboardEvent("keydown", { key, altKey: true });
+    expect(() => runScopeHandlers(editor.view, event, "editor")).not.toThrow();
+    expect(editor.getText()).toBe("foo\nb\nfoo");
+  });
+
   it("keeps its direction and text otherwise", () => {
     editor.load("one\ntwo\n");
     editor.view.dispatch({ selection: { anchor: 7, head: 4 } });
@@ -231,6 +270,16 @@ describe("search panel", () => {
     expect(editor.getText()).toBe("1\n 2\n");
   });
 
+  it("starts empty if several lines are selected", () => {
+    editor.load("title={foo\nbar},\nnote={foobar}");
+    editor.view.dispatch({ selection: { anchor: 7, head: 14 } });
+    editor.openSearch();
+    expect(field("search").value).toBe("");
+    fill("replace", "new");
+    field("replaceAll").click();
+    expect(editor.getText()).toBe("title={foo\nbar},\nnote={foobar}");
+  });
+
   it("selects all matches", () => {
     editor.load("title={foo foo}");
     editor.openSearch();
@@ -271,28 +320,47 @@ describe("mixed line endings", () => {
     expect(readLineBreaks(editor.getText()).text).toBe("a\n\nb\nc");
   });
 
-  it("returns to the original after undoing any edits, and to the result after redoing them", () => {
+  it("matches a model of the file after every random edit, undo and redo", () => {
     let seed = 7;
     const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
-    const parts = ["a", "bc", "\n", "\r\n", "\r", "\n\n"];
-    const text = (n: number) => Array.from({ length: n }, () => parts[random(parts.length)]).join("");
-    for (let round = 0; round < 200; round++) {
-      const original = text(12);
-      editor.load(original);
+    const pick = (parts: string[], n: number) => Array.from({ length: n }, () => parts[random(parts.length)]!);
+    // One item per position in the document. A line break is one item, whatever its kind.
+    for (let round = 0; round < 300; round++) {
+      let model = pick(["a", "b", "\n", "\r\n"], 12);
+      const states = [model];
+      editor.load(model.join(""));
+      const count = (kind: string) => model.filter((item) => item === kind).length;
+      const common = count("\r\n") > count("\n") ? "\r\n" : "\n";
       for (let step = 0; step < 6; step++) {
-        const from = random(editor.view.state.doc.length + 1);
-        type(from, text(random(3)), Math.min(from + random(4), editor.view.state.doc.length));
+        const from = random(model.length + 1);
+        const to = Math.min(from + random(4), model.length);
+        const insert = pick(["a", " ", "\n"], random(3));
+        editor.view.dispatch({ changes: { from, to, insert: insert.join("") }, annotations: isolateHistory.of("full") });
+        if (from === to && insert.length === 0) continue;
+        model = [...model.slice(0, from), ...insert.map((i) => (i === "\n" ? common : i)), ...model.slice(to)];
+        states.push(model);
+        expect(editor.getText()).toBe(model.join(""));
       }
-      const result = editor.getText();
-      while (undo(editor.view)) {
-        // Undo everything.
+      for (const state of states.slice(0, -1).reverse()) {
+        undo(editor.view);
+        expect(editor.getText()).toBe(state.join(""));
       }
-      expect(editor.getText()).toBe(original);
-      while (redo(editor.view)) {
-        // Redo everything.
+      for (const state of states.slice(1)) {
+        redo(editor.view);
+        expect(editor.getText()).toBe(state.join(""));
       }
-      expect(editor.getText()).toBe(result);
-      expect(readLineBreaks(result).text).toBe(editor.view.state.doc.toString());
+    }
+  });
+
+  it("writes text that reads back as the same lines", () => {
+    let seed = 11;
+    const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+    const text = (n: number) => Array.from({ length: n }, () => ["a", "\n", "\r\n", "\r"][random(4)]).join("");
+    for (let round = 0; round < 500; round++) {
+      editor.load(text(10));
+      const from = random(editor.view.state.doc.length + 1);
+      type(from, text(random(3)), Math.min(from + random(3), editor.view.state.doc.length));
+      expect(readLineBreaks(editor.getText()).text).toBe(editor.view.state.doc.toString());
     }
   });
 });
