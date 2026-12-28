@@ -76,6 +76,10 @@ describe("readEntries", () => {
     expect(keys("@misc{% important\n  abc, title={Yes}}\n@misc % important\n{def, title={Yes}}")).toEqual(["abc", "def"]);
   });
 
+  it("starts at the line with the type, also with a % line before the bracket", () => {
+    expect(first("@misc\n% note\n{abc,\n}")).toMatchObject({ key: "abc", firstLine: 0, lastLine: 3 });
+  });
+
   it("skips disabled entries and mentions", () => {
     expect(keys("% @book{hidden, title={x}}\n@book{real, abstract={see\n@smith (2020) for more}}")).toEqual(["real"]);
   });
