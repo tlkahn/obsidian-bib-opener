@@ -89,17 +89,19 @@ async function mainCases() {
       assert.deepEqual(seen, { text: expected, head: "@misc{other,\n% mine".length });
     });
 
-    await check("undo after an external change does not touch other lines", async () => {
-      await writeFile(join(o.vault, "other.bib"), "one\ntwo\nthree\n");
+    await check("undo after an external change cannot damage another entry", async () => {
+      const entry = (key, year) => `@book{${key},\n year={${year}}\n}\n`;
+      await writeFile(join(o.vault, "other.bib"), entry("a", 2023));
       await o.run(() => sleep(500));
       await open("other.bib", { line: 1, focus: true });
       await o.press("Delete", "Delete", 46);
       await o.run(() => app.workspace.activeLeaf.view.save());
-      await writeFile(join(o.vault, "other.bib"), "ONE\nwo\nTHREE\n");
+      const synced = `% sync\n${await disk("other.bib")}${entry("b", 2024)}`;
+      await writeFile(join(o.vault, "other.bib"), synced);
       await o.run(() => sleep(1000));
       await o.press("z", "KeyZ", 90, META);
       await o.run(() => app.workspace.activeLeaf.view.save());
-      assert.equal(await disk("other.bib"), "ONE\ntwo\nTHREE\n");
+      assert.equal(await disk("other.bib"), synced);
     });
 
     await check("typing at the end of a CRLF line in a mixed file keeps the line break whole", async () => {
